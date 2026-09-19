@@ -116,3 +116,66 @@ direnv exec . sh -c 'curl -s -G "https://graph.facebook.com/v21.0/act_1260926961
   --data-urlencode "fields=campaign_id,campaign_name,objective,spend,impressions,clicks,reach,actions" \
   --data-urlencode "limit=100"'
 ```
+
+---
+
+# First measured comparison — 2026-09-19
+
+Measured against the `$1.11` Messenger baseline above. All figures pulled from the Marketing API on
+2026-09-19; conversations = `onsite_conversion.messaging_conversation_started_7d`.
+
+## Our 5-day API test (Campaign 1, 5–10 May 2026)
+
+| Ad | Spend | Conversations | Cost each |
+|---|---:|---:|---:|
+| CTWA — Concept B — V1 | $4.55 | 7 | $0.65 |
+| CTWA — Concept B — V2 | $0.49 | 1 | $0.49 |
+| CTWA — Concept B — V3 | $22.49 | 22 | $1.02 |
+| **Total** | **$27.53** | **30** | **$0.92** |
+
+CTR 4.71%, CPM $1.65, frequency 1.2–1.8. **Paused on 2026-05-10 by our own API call.**
+
+⚠️ **This sample does not support a verdict.** 30 conversions over 5 days is roughly ±$0.17 of
+margin on the $0.92. It also never left Meta's learning phase (~50 conversions per ad set per week
+is the documented exit condition), so $0.92 is a learning-phase cost, not a settled one. Do not cite
+it as beating anything.
+
+## The outside operator's campaigns (30 Jun – 19 Sep 2026)
+
+Hand-built `OUTCOME_ENGAGEMENT` boosted posts, $3/day each — see "Who operates this account" in
+[meta-ads-management.md](meta-ads-management.md).
+
+| Campaign | Spend | Conversations | Cost each |
+|---|---:|---:|---:|
+| البواسير 1 | $215.64 | 310 | $0.70 |
+| القدم السكرية | $180.07 | 90 | $2.00 |
+| ZBS 1St MSG | $67.81 | 87 | $0.78 |
+| حصوات المرارة | $58.92 | 40 | $1.47 |
+| الارتجاع المريئي | $21.45 | 20 | $1.07 |
+| **Total** | **$543.89** | **547** | **$0.99** |
+
+CTR 3.73%, CPM $1.98, frequency 2.4–3.4.
+
+## What the two sets actually say
+
+- Both beat the $1.11 historical baseline. The $0.92 vs $0.99 gap is **inside the noise** of our
+  sample and is not evidence of anything.
+- The statistically solid differences run in **opposite directions**: our video creative earned a
+  higher CTR (4.71% vs 3.73%) at a lower CPM, while his boosted posts convert clicks to
+  conversations better (5.3% vs 3.8%). They roughly cancel.
+- His best campaign (البواسير, $0.70) is cheaper than our average; his worst (القدم السكرية, $2.00)
+  is dearer than any single ad of ours. Quote both or neither.
+- **القدم السكرية is the one clear inefficiency**: 33% of spend for 16% of conversations.
+- **البواسير frequency is 3.40** and climbing — its $0.70 will decay without a creative refresh.
+- **The $0.99 is media only.** The operator is retained at 250 JOD/month (~$353) on top of spend,
+  which puts the all-in figure at roughly **$2.74 per conversation**. See "Who operates this
+  account" in [meta-ads-management.md](meta-ads-management.md).
+- **Conversations are not bookings.** Nothing here has been reconciled against Cal.com, so no
+  cost-per-patient figure exists yet. This is the most important open gap in ad measurement.
+
+## Account state at measurement
+
+`amount_spent` $2,060.47 lifetime · `balance` $54.17 outstanding · `account_status` **9
+(IN_GRACE_PERIOD)**, because the VISA had no funds on it · `disable_reason` 0. Spend is lumpy across the account's life: 14 of the 38
+months since Aug 2023 were zero, the all-months average is $54.31 and the active-months average
+$86.00, against a current run rate of ~$274/month.

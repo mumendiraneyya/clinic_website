@@ -643,7 +643,7 @@ Pick the env var by purpose, never by guess: anything ad-related → `META_ACCES
 **Quick reference:**
 - Clinic Business: `831302042036615` — owns Page, ad account, WABA
 - Clinic Page: `103923884978487` (`Abuobaydatajjarrah`, ~3,389 followers)
-- Clinic Ad Account: `act_1260926961492067` — USD, since 2023, ADS_TRUST_TIER_1, ~$1,493 lifetime spend, VISA *3095
+- Clinic Ad Account: `act_1260926961492067` — USD, since 2023, ADS_TRUST_TIER_1, **$2,060.47 lifetime spend (measured 2026-09-19)**, VISA *3095, **postpay** (billed after the fact at a ~$50 threshold, not prepaid)
 - Doctor's WABA: `111908905338065` (phone ID `108275792371700`)
 - Meta Pixel: `1689501578909850` (created via API; first-party cookies + Automatic Advanced Matching enabled; owned by clinic business and ad account)
 - Instagram Business Account: `17841475544523609` (`@dr.mumen.diraneyya`) — linked to clinic Page 2026-05-05. **Use `instagram_user_id` (not deprecated `instagram_actor_id`) in ad creatives.** Token currently lacks `instagram_basic` scope but ads still work because referencing ≠ reading.
@@ -652,7 +652,9 @@ Pick the env var by purpose, never by guess: anything ad-related → `META_ACCES
 - App 2 Marketing API tier is currently **Development Access** (0/500 calls toward Standard Access). Read-only audits and routine work both count toward this gate.
 
 **Live campaigns:**
-- **Campaign 1** — Jordan Click-to-WhatsApp (live since 2026-05-05). Routes to **doctor's verified number** `+962 7 9913 3299` (decision changed from original AI-bot plan, so messages land in the same Inbox the doctor checks). Campaign `120245104755200304`, ad set `120245104757340304`, three ads (V1/V2/V3, ~30-45s videos in 1:1 + 9:16). $5/day, optimization=CONVERSATIONS, target Jordan/Arabic/25-65. North-star metric: cost-per-WhatsApp-conversation must beat historical $1.11 baseline.
+- **Campaign 1** — Jordan Click-to-WhatsApp. **PAUSED 2026-05-10** after a 5-day run ($27.53, 30 conversations, $0.92 each — never exited learning phase). Routes to **doctor's verified number** `+962 7 9913 3299` (decision changed from original AI-bot plan, so messages land in the same Inbox the doctor checks). Campaign `120245104755200304`, ad set `120245104757340304`, three ads (V1/V2/V3, ~30-45s videos in 1:1 + 9:16). $5/day, optimization=CONVERSATIONS, target Jordan/Arabic/25-65. North-star metric: cost-per-WhatsApp-conversation must beat historical $1.11 baseline.
+- **Outside operator's campaigns** — the account's entire spend since 2026-06-30 is hand-built `OUTCOME_ENGAGEMENT` boosted posts created in the Ads Manager UI by **Bashar Al Attar** (a paid operator, not a user of this repo), one per condition at $3/day each. $543.89 → 547 conversations ($0.99) over 30 Jun–19 Sep 2026. **Check `GET /act_<id>/activities` for `actor_name` before assuming anything in the account is ours.** Per-campaign numbers and the comparison with our own test: [context/meta-ads-baseline.md](context/meta-ads-baseline.md) "First measured comparison".
+- **Billing is postpay**, not prepaid — Meta charges VISA *3095 whenever the unpaid balance crosses a ~$50 threshold, so a normal month shows 5–6 small charges rather than one. `account_status: 9` = IN_GRACE_PERIOD (unsettled charge). See "Billing mechanics" in [context/meta-ads-management.md](context/meta-ads-management.md).
 - **Campaign 2** — Diaspora 35+ → Remote Booking. Not yet built. `OUTCOME_TRAFFIC` initially, will switch to `OUTCOME_SALES` once Pixel + booking-event volume accumulate.
 
 **Pre-launch tasks:** ~~audit existing ACTIVE campaigns~~ ✅ done 2026-05-04 (31 zombie boost-posts paused; baseline in [context/meta-ads-baseline.md](context/meta-ads-baseline.md)); ~~install Meta Pixel~~ ✅ done; ~~link Instagram Business~~ ✅ done 2026-05-05 (full sequence in [context/meta-ads-management.md](context/meta-ads-management.md) "Instagram linkage" section); enable two-step verification on the doctor's WhatsApp number (low priority).

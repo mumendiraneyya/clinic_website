@@ -42,7 +42,7 @@ If a future workflow wants to message patients from the doctor's personal WhatsA
 |---|---|---|
 | Clinic Business Portfolio | `831302042036615` | "عيادة د. مؤمن ديرانية - أبو عبيدة الجرّاح" — owns all clinic assets |
 | Clinic Facebook Page | `103923884978487` | Username: `Abuobaydatajjarrah`, ~3,389 followers, category: طبيب |
-| Clinic Ad Account | `act_1260926961492067` | Created 2023-02-10, **trust tier 1**, USD currency, Asia/Amman timezone, ~$1,493 lifetime spend, funded by VISA *3095, capability `WHATSAPP_DESTINATION_ADS` |
+| Clinic Ad Account | `act_1260926961492067` | Created 2023-02-10, **trust tier 1**, USD currency, Asia/Amman timezone, **$2,060.47 lifetime spend (measured 2026-09-19)**, funded by VISA *3095, capability `WHATSAPP_DESTINATION_ADS`. **Postpay** (`is_prepay_account: false`) — see "Billing mechanics" below |
 | Clinic WABA | `111908905338065` | Doctor's personal verified WhatsApp Business |
 | Doctor's WhatsApp Phone Number | `+962 7 9913 3299` (ID `108275792371700`) | Quality rating: GREEN, two-step verification: NOT yet enabled |
 | Meta Pixel | `1689501578909850` | Created via API on 2026-05-04. Name: "عيادة د. مؤمن ديرانية - الموقع". First-party cookies enabled. Automatic Advanced Matching enabled (`em`, `ph`, `fn`, `ln`, `ct`, `st`, `zp`, `country`). Owned by clinic business and ad account. **Only the Ads Management app's system user has access** — the WhatsApp AI app's system user gets `(#100) Missing perms` when reading it. See "Pixel ownership" below. |
@@ -154,6 +154,59 @@ The Ads Management app went through Meta's review for these use cases. Current s
 13. **The token generator's scope picker only shows scopes the app itself has declared.** If `instagram_basic` doesn't appear as a tickable option when generating a System User token, the app needs to add the scope first via App Dashboard → Permissions and Features → Add → search the scope name.
 14. **Wait for `video_status: ready` before referencing uploaded videos in creatives.** Polling `/{video_id}?fields=status` is the safest way; `processing_phase.status: complete` and `publishing_phase.status: complete` both need to be reached.
 15. **Page-Backed Instagram Account ID** for our Page is `17841445435602961` — distinct from the real linked IG ID `17841475544523609`. Don't confuse them.
+16. **Insights reach back only 37 months.** A `time_range` starting earlier fails with `(#3018) The start date of the time range cannot be beyond 37 months from the current date` — the whole call errors, it does not clamp. For lifetime totals read the account's `amount_spent` field instead (it is in **cents**, as are `balance` and `spend_cap`); for per-month history use `date_preset=maximum` with `time_increment=monthly`, which self-limits to the allowed window.
+17. **There is no billing-transaction edge.** Both `/act_<id>/transactions` and `/act_<id>/adspaymentcycle` return `(#100) Tried accessing nonexisting field`. The charge-by-charge list exists only in the Ads Manager Billing UI. From the API you can read `balance`, `amount_spent`, `account_status` and `is_prepay_account` and infer the rest — do not burn Development-Access calls hunting for an edge that is not there.
+18. **`/act_<id>/activities` is the attribution log** — `actor_name` + `application_name` per change, which is how you tell our API work from a human's UI work. See "Who operates this account" above.
+
+## Who operates this account (and how to tell)
+
+The ad account has **two operators**, and every change is attributable. `GET /act_<id>/activities`
+(fields `event_type,event_time,actor_name,application_name,object_name`) returns the actor for every
+create/update — this is the only reliable way to tell our programmatic work from someone else's
+hand-built work, and it settled exactly that question on 2026-09-19.
+
+| actor_name | application_name | what it is |
+|---|---|---|
+| `api` | `تطبيق إعلانات` | **Us** — anything built through this repo with `META_ACCESS_TOKEN` |
+| `Bashar Al Attar` | `Power Editor` | **A paid outside operator** working in the Ads Manager UI. First action 2026-06-30 |
+| `د. مؤمن ديرانية` | `Power Editor` | The doctor himself, in the UI |
+| `Meta` | — | Meta's own automation (auto-audiences, delivery/review status flips) |
+
+`Bashar Al Attar` runs hand-built `OUTCOME_ENGAGEMENT` (boosted-post) campaigns, one per condition,
+each on its own ad set at **$3/day**, adding roughly one new campaign every three weeks. His
+campaigns are the account's entire spend since 2026-06-30. He is not a user of this repo — do not
+assume anything in the account was created by us without checking `/activities` first.
+
+**The engagement.** He is a friend of Sufian's; Sufian introduced him and persuaded Dr. Mu'men to
+give him the job. He is retained **as an advertising agency at 250 JOD/month (~$353)**, paid by the
+clinic and **separate from — and on top of — the ad spend itself**.
+
+**The all-in cost, stated so nobody re-derives it wrongly.** Media spend alone is $0.99 per WhatsApp
+conversation. Including the retainer, the programme has cost roughly $353 × 2.7 months = **~$953 in
+fees against $543.89 in media**, i.e. **~$1,497 for 547 conversations — about $2.74 each, all-in**.
+Both numbers are true and they answer different questions: $0.99 measures the advertising, $2.74
+measures what the clinic pays per conversation. Neither has been reconciled against actual Cal.com
+bookings, so no cost-per-patient exists at either figure.
+
+## Billing mechanics
+
+The account is **postpay** (`is_prepay_account: false`): nobody tops it up, Meta charges VISA *3095
+after delivery. It charges when the unpaid balance crosses a **billing threshold (~$50, inferred
+from the observed `balance` high-water mark)** or on the monthly bill date, whichever comes first.
+At $9/day of live budget that is a charge every 5–6 days, i.e. **5–6 small card charges per month
+rather than one** — this is the mechanism, not a fault, and it is the thing the family has asked
+about. The threshold is raisable in Ads Manager → Billing → Payment Settings; it changes frequency
+only, never the total.
+
+`account_status` is the field to read for trouble: `1` = active, **`9` = IN_GRACE_PERIOD**, `2` =
+disabled, `3` = unsettled. `9` with a non-zero `balance` means a charge has not settled cleanly and
+delivery will eventually stop. `disable_reason: 0` means Meta has not given a reason, so the cause
+must be read in the Billing UI — the API does not expose it.
+
+On **2026-09-19** the account sat at `9` with $54.17 outstanding. The cause was **not** a card
+problem needing investigation: the VISA simply had no funds on it. The remedy is the cardholder
+topping it up, and Dr. Mu'men already knows this — so a grace period on this account should be read
+as "the card needs money", not as a Meta-side fault, before anyone spends time on it.
 
 ## Historical Baseline
 
@@ -172,9 +225,9 @@ This is the starting plan as of when ads were first set up via the API. The actu
 3. ✅ **Link Instagram Business account** — done 2026-05-05. `@dr.mumen.diraneyya` (`17841475544523609`) linked to clinic Page. See "Instagram linkage" section above for the painful sequence of steps required.
 4. ⬜ **Enable two-step verification** on the doctor's WhatsApp phone number (`code_verification_status: NOT_VERIFIED`) — defensive, prevents number hijacking. Low priority but worth doing.
 
-### Campaign 1: Jordan / Click-to-WhatsApp — LIVE since 2026-05-05
+### Campaign 1: Jordan / Click-to-WhatsApp — PAUSED 2026-05-10 (ran 5 days)
 
-**The campaign is running.** Original plan was to route to the AI bot's number; **decision changed** during setup to use the doctor's verified number directly so messages land in the same inbox the doctor checks (`+962 7 9913 3299`, phone ID `108275792371700`). The AI bot remains the n8n-side fallback for organic WhatsApp messages, but ad-driven traffic goes straight to the doctor for direct attribution in Meta Business Suite Inbox.
+**Paused since 2026-05-10**, by our own API call (activity log actor `api`) — not by anyone else. It has spent $0.00 since. Results from the 5-day run are in [meta-ads-baseline.md](meta-ads-baseline.md) under "First measured comparison". Originally: Original plan was to route to the AI bot's number; **decision changed** during setup to use the doctor's verified number directly so messages land in the same inbox the doctor checks (`+962 7 9913 3299`, phone ID `108275792371700`). The AI bot remains the n8n-side fallback for organic WhatsApp messages, but ad-driven traffic goes straight to the doctor for direct attribution in Meta Business Suite Inbox.
 
 **IDs (as of launch):**
 - Campaign: `120245104755200304` — `[١] الأردن — رسائل واتساب — Concept B`
