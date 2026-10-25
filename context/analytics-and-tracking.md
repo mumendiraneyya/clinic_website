@@ -40,6 +40,12 @@ Frontend and backend events linked via phone number:
 | `verify_v2_code_matched` | WhatsApp message matched the code | `booking_type` |
 | `verify_v2_expired` | 5-minute code window expired | `booking_type` |
 
+**⚠️ `verify_v2_code_generated` / `booking_verification_started` fire on component load**, not on a
+user action: `generateCode()` runs as soon as the verification box mounts on `/book`, `/bookings` or
+`/video`. They mean "saw the verification screen". The tap on the WhatsApp button and the two fallback
+links ("سأدخل رقمي يدوياً", "لا أستخدم واتساب") are **not tracked**, so "didn't understand" cannot be
+told apart from "opened WhatsApp and never sent" or "sent after the 5-minute expiry" (2026-10-25).
+
 ### book.astro
 
 | Event | When | Key Properties |
@@ -69,6 +75,21 @@ Frontend and backend events linked via phone number:
 ### Phone Privacy Flag
 
 `MASK_PHONE_IN_ANALYTICS` in PhoneVerification.astro — `true` replaces digits with `X`. Currently **`false`** for diagnostics.
+
+## Crawler traffic — Google-BusinessLinkVerification (found 2026-10-25)
+
+Google's Business Profile link checker (UA contains `Google-BusinessLinkVerification`, Linux, geo US) opens
+`/book/` **every evening ~21:00 Amman time** and leaves in 0–3 s. Each visit mounts the V2 verifier, so it
+logs a `booking_verification_started` and generates a real code in n8n — ~30 fake "starts" a month, which
+made the funnel read ~5% completion. Without it (Jun–Oct 2026): 41 real people saw verification, 13
+verified (~32%); real visitors ~110–125/month, not ~200.
+
+**The exclusion is the project's test-account filter** (PostHog → Settings → Product analytics → *Filter out
+internal and test users*): `$host` not-regex localhost, and `$raw_user_agent` not-regex
+`(?i)(BusinessLinkVerification|bot|crawl|spider|pageburst|HeadlessChrome|Lighthouse)`.
+`test_account_filters_default_checked` is on, and all 7 saved insights below have `filterTestAccounts: true`
+(before 2026-10-25 none did — not even localhost was excluded). Web Analytics applies it only with the
+*Filter out internal and test users* toggle on. Events with no UA (n8n's `booking_completed`) pass the filter.
 
 ## Ad Fraud Detection
 

@@ -179,3 +179,53 @@ CTR 3.73%, CPM $1.98, frequency 2.4–3.4.
 (IN_GRACE_PERIOD)**, because the VISA had no funds on it · `disable_reason` 0. Spend is lumpy across the account's life: 14 of the 38
 months since Aug 2023 were zero, the all-months average is $54.31 and the active-months average
 $86.00, against a current run rate of ~$274/month.
+
+---
+
+# Second measured comparison — 2026-10-25
+
+Pulled from the Marketing API and PostHog on 2026-10-25. Conversations =
+`onsite_conversion.messaging_conversation_started_7d`. The Arabic report written from it for the
+family is the Google Doc *تقييم حملات إعلانات ميتا (حزيران – تشرين الأول ٢٠٢٦) وتوصية بعدم التجديد*
+(Drive id `1VIfVhTFCCsnbYU3eFOPoFl7VpzdVsC4zONmQueAFi9U`, in Orwa's Drive).
+
+## The outside operator's campaigns, whole engagement (30 Jun – 25 Oct 2026)
+
+| Campaign | Spend | Conversations | Cost each | Frequency |
+|---|---:|---:|---:|---:|
+| البواسير 1 | $299.44 | 409 | $0.73 | 3.73 |
+| 5 (renamed; most likely the القدم السكرية one in the table above) | $304.25 | 201 | $1.51 | 3.28 |
+| ZBS 1St MSG | $67.81 | 87 | $0.78 | 2.80 |
+| حصوات المرارة | $58.92 | 40 | $1.47 | 2.38 |
+| الارتجاع المريئي | $26.70 | 21 | $1.27 | 2.48 |
+| العمليات كارويسل (from 18 Oct, the only one still active) | $30.53 | 37 | $0.83 | 2.21 |
+| **Total** | **$787.65** | **795** | **$0.99** | |
+
+Last 90 days alone (27 Jul – 25 Oct): **$666.59 → 628 conversations ($1.06)**.
+With the retainer (250 JOD/month, assumed paid Jul–Oct, 1 JOD ≈ $1.41): ~$2,198 all-in, **~$2.77 per
+conversation**. Monthly spend: Jun $3.88 · Jul $161.99 · Aug $215.75 · Sep $245.32 · Oct (to 25th) $160.54.
+
+## How they are built
+
+Every ad set: destination `WHATSAPP`, CTA `WHATSAPP_MESSAGE`, optimisation `CONVERSATIONS`, cities
+Amman (+ Salt) within 25–30 miles, ages 25–65, $3–5/day. The WhatsApp number is the **Page's** number —
+the doctor's personal `+962 7 9913 3299` (`GET /103923884978487?fields=phone`). No ad carries a website
+link and none reaches the AI bot number. ⚠️ Our own Campaign 1 (May) also routed to the doctor's number,
+by a deliberate decision (see `meta-ads-management.md`), so the routing is not a difference between the
+two setups.
+
+## What reached the website and the bot
+
+- Meta records **61 `landing_page_view`s** for the whole engagement (Jul 10 · Aug 19 · Sep 16 · Oct 16) —
+  people tapping the Page from an ad. PostHog shows Facebook-click (`fbclid`) visitors at ~23 in June,
+  before the ads, and 32–41/month after: an increment of the same size.
+- 152 people arrived via `fbclid` since 30 Jun: 10 saw verification, 3 verified, 0 bookings attributable.
+- The 6 phones that completed a website booking in the period (PostHog `booking_completed`) came via
+  Google or direct; three are non-Jordanian numbers outside the ads' targeting; the one Facebook-referred
+  booking (2 Oct) carried no `fbclid`.
+- The bot number's n8n executions (10 days kept, 16–25 Oct, while the carousel delivered 37
+  conversations) contain no CTWA `referral` object.
+- **Ad conversation → patient is unmeasurable from here**: the doctor's number runs the WhatsApp Business
+  app on his phone, which no API we hold can read (`conversation_analytics` on WABA `111908905338065`
+  answers "Authorization Error"). The only count is a manual one in that app (an ad-started chat shows the
+  ad at its top).

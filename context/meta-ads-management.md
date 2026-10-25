@@ -181,12 +181,17 @@ assume anything in the account was created by us without checking `/activities` 
 give him the job. He is retained **as an advertising agency at 250 JOD/month (~$353)**, paid by the
 clinic and **separate from — and on top of — the ad spend itself**.
 
-**The all-in cost, stated so nobody re-derives it wrongly.** Media spend alone is $0.99 per WhatsApp
-conversation. Including the retainer, the programme has cost roughly $353 × 2.7 months = **~$953 in
-fees against $543.89 in media**, i.e. **~$1,497 for 547 conversations — about $2.74 each, all-in**.
-Both numbers are true and they answer different questions: $0.99 measures the advertising, $2.74
-measures what the clinic pays per conversation. Neither has been reconciled against actual Cal.com
-bookings, so no cost-per-patient exists at either figure.
+**The all-in cost, stated so nobody re-derives it wrongly** (re-measured 2026-10-25; per-campaign table in
+[meta-ads-baseline.md](meta-ads-baseline.md) "Second measured comparison"). 30 Jun – 25 Oct: **$787.65 media
+→ 795 WhatsApp conversations, $0.99 each**; with the retainer (~$1,410 for Jul–Oct, 1 JOD ≈ $1.41) **~$2,198,
+about $2.77 each, all-in**. Both numbers are true and answer different questions: $0.99 measures the
+advertising, $2.77 what the clinic pays per conversation. Every one of his ads opens a chat on the doctor's
+personal number, so none of the website's or the AI bot's traffic in the period came from them, and no
+cost-per-patient exists at either figure.
+
+**Orwa's stance (2026-10-25):** the contract should not be renewed — *"it is 250 JOD that is probably not
+adding much value"*. The Arabic report for the family recommending non-renewal is the Google Doc named in
+meta-ads-baseline.md; whether and where it was sent is not recorded.
 
 ## Billing mechanics
 
