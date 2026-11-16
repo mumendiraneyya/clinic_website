@@ -10,6 +10,7 @@ import { workflow, node, trigger, newCredential, switchCase, expr } from '@n8n/w
 //   phone     the WhatsApp sender's digits (verified by nature) — never AI-filled
 //   type      clinic | remote            (default clinic)
 //   from, to  YYYY-MM-DD or today|tomorrow|this_week|next_week, in the patient's zone
+//   pick      free text naming the patient's chosen day and/or time (e.g. الثلاثاء عشرة وثلث) — resolved here (slots)
 //   hint      free text answering "what time is it where you are?" / a place / "like Amman"
 //   timezone  an IANA zone if the model knows one (optional)
 //   start_iso the chosen slot's `s` value, verbatim from a slots result   (book)
@@ -41,6 +42,7 @@ const toolsTrigger = trigger({
           { name: 'from', type: 'string' },
           { name: 'to', type: 'string' },
           { name: 'hint', type: 'string' },
+          { name: 'pick', type: 'string' },
           { name: 'timezone', type: 'string' },
           { name: 'start_iso', type: 'string' },
           { name: 'first_name', type: 'string' },
@@ -52,7 +54,7 @@ const toolsTrigger = trigger({
     },
     position: [-1100, 200],
   },
-  output: [{ action: 'slots', phone: '966500000000', type: 'remote', from: 'tomorrow', to: '', hint: '', timezone: '', start_iso: '', first_name: '', last_name: '', gender: '', notes: '' }],
+  output: [{ action: 'slots', phone: '966500000000', type: 'remote', from: 'tomorrow', to: '', hint: '', pick: '', timezone: '', start_iso: '', first_name: '', last_name: '', gender: '', notes: '' }],
 });
 
 const loadHistory = node({
@@ -174,8 +176,10 @@ function parseOffset(h) {
   const sign = m[1] === '+' ? 1 : -1; const hh = Number(m[2]); const mm = m[3] ? Number(m[3]) : 0;
   if (hh > 14) return null; return sign * (hh * 60 + mm);
 }
+const HOUR_WORDS = [[/اثنا عشر|اثناعشر|اطناعش|اتناعش|طناعش|twelve/, 12], [/احد عشر|احدعشر|حداعش|حدعش|eleven/, 11], [/عشره|عشرة|ten\\b/, 10], [/تسعه|تسعة|nine/, 9], [/ثمانيه|ثمانية|تمانيه|تمانية|eight/, 8], [/سبعه|سبعة|seven/, 7], [/سته|ستة|six/, 6], [/خمسه|خمسة|five/, 5], [/اربعه|اربعة|four/, 4], [/ثلاثه|ثلاثة|تلاته|تلاتة|three/, 3], [/ثنتين|اثنتين|two\\b/, 2], [/واحده|واحدة|وحده|وحدة|one\\b/, 1]];
 function parseClock(h) {
-  const s = normAr(h);
+  let s = normAr(h);
+  if (!/\\d/.test(s)) { for (const [re, n] of HOUR_WORDS) { if (re.test(s)) { s = s.replace(re, String(n)); break; } } }
   const m = s.match(/(\\d{1,2})(?:[:.](\\d{2}))?/);
   if (!m) return null;
   let hour = Number(m[1]); let min = m[2] != null ? Number(m[2]) : 0;
@@ -254,6 +258,9 @@ if (type === 'remote' && (!stored || stored.timezone !== tz) && basis !== 'model
   out.history_out = JSON.stringify(rest);
 }
 
+const WEEKDAYS = [/الاحد|الأحد|sunday|sun\b/, /الاثنين|الإثنين|الاتنين|monday|mon\b/, /الثلاثاء|الثلاثا|التلات|tuesday|tue/, /الاربعاء|الأربعاء|الاربعا|wednesday|wed/, /الخميس|thursday|thu/, /الجمعه|الجمعة|friday|fri\b/, /السبت|saturday|sat\b/];
+function weekdayFromText(sN) { for (let i = 0; i < 7; i++) { if (WEEKDAYS[i].test(sN)) return i; } return -1; }
+function nextWeekday(fromYmd, wd) { const cur = weekdayIndex(fromYmd); const d = (wd - cur + 7) % 7; return addDays(fromYmd, d); }
 function resolveDate(v, dflt) {
   const s = normAr(S(v));
   const today = localYmd(tz, NOW);
@@ -263,6 +270,7 @@ function resolveDate(v, dflt) {
   if (/tomorrow|غد|بكره|بكرا|بكرة/.test(s)) return addDays(today, 1);
   if (/next_week|next week|الاسبوع القادم|الاسبوع الجاي|الاسبوع المقبل|الاسبوع اللي بعده/.test(s)) { const wd = weekdayIndex(today); const daysToSat = (6 - wd + 7) % 7 || 7; return addDays(today, daysToSat); }
   if (/this_week|this week|الاسبوع|هذا الاسبوع/.test(s)) return today;
+  const wdx = weekdayFromText(s); if (wdx >= 0) return nextWeekday(today, wdx);
   const dm = s.match(/(\\d{1,2})\\s*[\\/\\-\\.]\\s*(\\d{1,2})/);
   if (dm) { const y = today.slice(0, 4); const cand = y + '-' + String(dm[2]).padStart(2, '0') + '-' + String(dm[1]).padStart(2, '0'); return cand >= today ? cand : (String(Number(y) + 1) + cand.slice(4)); }
   return dflt;
@@ -275,6 +283,17 @@ if (action === 'slots') {
   let to = resolveDate(inp.to, addDays(from, 6));
   if (to < from) to = addDays(from, 6);
   if (addDays(from, 13) < to) to = addDays(from, 13);
+  const pickRaw = S(inp.pick);
+  if (pickRaw) {
+    const pN = normAr(pickRaw);
+    let day = null;
+    const wd = weekdayFromText(pN);
+    if (wd >= 0) day = nextWeekday(today, wd);
+    else { const rd = resolveDate(pickRaw, null); if (rd) day = rd; }
+    const clk = parseClock(pickRaw.replace(/\d{4}-\d{2}-\d{2}/, ''));
+    out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null };
+    if (day) { from = day; to = day; }
+  }
   out.route = 'slots'; out.start_date = from; out.end_date = to; out.today_local = today;
   return [{ json: out }];
 }
@@ -455,6 +474,9 @@ if (res.status !== 'success' || !res.data || typeof res.data !== 'object') {
 const tz = p.timezone;
 const dayFmt = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' });
 const timeFmt = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true });
+const hmFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+function localMinutes(dt) { const parts = hmFmt.formatToParts(dt); let h = 0, m = 0; for (const x of parts) { if (x.type === 'hour') h = Number(x.value) % 24; if (x.type === 'minute') m = Number(x.value); } return h * 60 + m; }
+function toArabicDigits(str) { return str.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]); }
 function addDays(ymd, n) { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d) + n * 86400000).toISOString().slice(0, 10); }
 const days = [];
 const noSlots = [];
@@ -462,8 +484,25 @@ for (let d = p.start_date; d <= p.end_date; d = addDays(d, 1)) {
   const arr = Array.isArray(res.data[d]) ? res.data[d] : [];
   if (!arr.length) { noSlots.push(d); continue; }
   const first = new Date(arr[0].start);
-  days.push({ date: d, label_ar: dayFmt.format(first), slots: arr.map((s) => ({ s: new Date(s.start).toISOString(), t: timeFmt.format(new Date(s.start)) })) });
+  const slots = arr.map((s) => { const dt = new Date(s.start); return { s: dt.toISOString(), t: timeFmt.format(dt), _min: localMinutes(dt) }; });
+  days.push({ date: d, label_ar: dayFmt.format(first), summary_ar: 'من ' + slots[0].t + ' إلى ' + slots[slots.length - 1].t + ' (' + toArabicDigits(String(slots.length)) + ' موعدًا، كل ٢٠ دقيقة)', slots });
 }
+let pick = null;
+if (p.pick) {
+  const wanted = Array.isArray(p.pick.minutes) ? p.pick.minutes : [];
+  const pool = p.pick.day ? days.filter((x) => x.date === p.pick.day) : days;
+  let found = null;
+  for (const day of pool) { for (const sl of day.slots) { if (wanted.includes(sl._min)) { found = { s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date }; break; } } if (found) break; }
+  if (found) pick = { found: true, s: found.s, t: found.t, label_ar: found.label_ar, date: found.date, note_ar: 'الموعد المطلوب متاح؛ أعده على المريض كما هو (label_ar + t) واطلب تأكيده الصريح قبل الحجز بقيمة s.' };
+  else {
+    let alt = [];
+    const target = wanted.length ? wanted[0] : null;
+    for (const day of pool) { for (const sl of day.slots) { alt.push({ s: sl.s, t: sl.t, label_ar: day.label_ar, d: target == null ? 0 : Math.abs(sl._min - target) }); } }
+    alt.sort((a, b) => a.d - b.d); alt = alt.slice(0, 3).map((a) => ({ s: a.s, t: a.t, label_ar: a.label_ar }));
+    pick = { found: false, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.' };
+  }
+}
+for (const day of days) { for (const sl of day.slots) { delete sl._min; } }
 const noSlotsAr = noSlots.map((d) => { const [y, m, dd] = d.split('-').map(Number); return new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(Date.UTC(y, m - 1, dd))); });
 return [{ json: {
   ok: true,
@@ -471,9 +510,10 @@ return [{ json: {
   timezone: tz,
   timezone_note_ar: p.timezone_note_ar,
   range: { from: p.start_date, to: p.end_date, today: p.today_local },
-  days,
+  pick,
+  days: p.pick && pick && pick.found ? days.filter((x) => x.date === pick.date) : days,
   days_without_slots_ar: noSlotsAr,
-  rules_ar: 'اعرض للمريض الأيام مع بضعة أوقات لكل يوم (t) كما هي، لا تكتب أوقاتًا من عندك. عند الحجز استخدم قيمة s للموعد الذي اختاره دون تعديل. الأيام الواردة في days_without_slots_ar لا مواعيد فيها (مغلقة أو ممتلئة).',
+  rules_ar: 'عند عرض عدة أيام اكتب لكل يوم سطرًا واحدًا: label_ar ثم summary_ar، ولا تسرد كل الأوقات. اسرد الأوقات (t) ليوم واحد فقط عندما يختاره المريض. لا تكتب أوقاتًا من عندك. عندما يذكر المريض يومًا أو وقتًا أعد استدعاء الأداة مع كلامه في pick واعتمد على pick.found و nearest. عند الحجز استخدم قيمة s للموعد الذي اختاره دون تعديل. الأيام الواردة في days_without_slots_ar لا مواعيد فيها.',
 } }];`,
     },
     position: [460, 180],

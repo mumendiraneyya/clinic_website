@@ -24,6 +24,7 @@ const TOOL_INPUT_SCHEMA = [
   { id: 'from', displayName: 'from', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'to', displayName: 'to', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'hint', displayName: 'hint', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'pick', displayName: 'pick', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'timezone', displayName: 'timezone', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'start_iso', displayName: 'start_iso', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'first_name', displayName: 'first_name', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
@@ -308,7 +309,7 @@ const clinicInfo = [
 ].join(NL);
 const toolsInfo = [
   'الأدوات المتاحة لك (استخدمها بدل التخمين):',
-  '- clinic_slots: المواعيد المتاحة فعليًا من تقويم العيادة لنوع الاستشارة (type: clinic أو remote) ضمن مدى تواريخ (from/to: تاريخ YYYY-MM-DD أو today أو tomorrow أو next_week؛ الافتراضي الأيام السبعة القادمة). تعيد الأيام (label_ar) وأوقاتها (t) بتوقيت المريض، وقيمة s لكل موعد وهي ما يُحجز به. إذا أعادت needs_hint فاسأل المريض question_ar كما هو، ثم أعد استدعاءها مع إجابته في hint. أي سؤال عن أيام العمل أو ساعاته أو هل الدكتور موجود في يوم أو وقت معين يُجاب عليه من هذه الأداة فقط: يوم بلا مواعيد في days_without_slots_ar يعني أنه لا تتوفر فيه مواعيد.',
+  '- clinic_slots: المواعيد المتاحة فعليًا من تقويم العيادة لنوع الاستشارة (type: clinic أو remote) ضمن مدى تواريخ (from/to: تاريخ YYYY-MM-DD أو اسم يوم أو today أو tomorrow أو next_week؛ الافتراضي الأيام السبعة القادمة). تعيد الأيام (label_ar) مع ملخص لكل يوم (summary_ar) وأوقاتها (t) بتوقيت المريض، وقيمة s لكل موعد وهي ما يُحجز به. عندما يذكر المريض يومًا أو وقتًا يريده (مثل: الثلاثاء عشرة وثلث، بكرة الساعة ٣) مرّر كلامه كما هو في pick ولا تفسر الوقت بنفسك: تعيد pick.found=true مع الموعد المطابق (s, t, label_ar) أو found=false مع أقرب الأوقات في nearest. إذا أعادت needs_hint فاسأل المريض question_ar كما هو، ثم أعد استدعاءها مع إجابته في hint. أي سؤال عن أيام العمل أو ساعاته أو هل الدكتور موجود في يوم أو وقت معين يُجاب عليه من هذه الأداة فقط: يوم بلا مواعيد في days_without_slots_ar يعني أنه لا تتوفر فيه مواعيد.',
   '- clinic_book: تثبيت الحجز. المعاملات: type، start_iso (قيمة s للموعد المختار كما جاءت من clinic_slots دون أي تعديل)، first_name، last_name، gender (ذكر أو أنثى)، notes (اختياري). لا تستدعها إلا بعد موافقة المريض الصريحة على موعد محدد عرضته عليه.',
   '- clinic_my_bookings: مواعيد المريض الحالية القادمة مع الوقت المتبقي (starts_in_ar). استخدمها عند سؤاله عن موعده أو متى موعده أو كم بقي عليه.',
   'قواعد الأدوات (ملزمة): لا تكتب تاريخًا أو وقتًا أو يومًا من عندك أبدًا، ولا تحسب فروق التوقيت أو الوقت المتبقي بنفسك؛ انقل ما تعيده الأدوات (label_ar، t، when_ar، starts_in_ar) كما هو. اذكر timezone_note_ar مرة واحدة عند عرض المواعيد. إذا أعادت أداة ok=false فاتبع ما في error_ar. إذا أعادت أداة خطأ تقنيًا (نص يبدأ بـ There was an error) فلا تكررها أكثر من مرة واحدة: اعتذر للمريض بأن النظام لا يستجيب الآن واقترح الحجز من https://abuobaydatajjarrah.com/bookings/ أو الاتصال بالعيادة على 0798872899.',
@@ -316,9 +317,9 @@ const toolsInfo = [
 const instructions = [
   'صنّف نية المريض إلى واحدة من:',
   '- "info": سؤال عن معلومات العيادة أو العمليات أو الأسعار أو محادثة عامة — أجب مباشرة مستعينًا بمرجع العمليات أعلاه. إن سُئلت عن عملية أو حالة غير موجودة في مرجع العمليات فلا تقل إن العيادة لا تجريها أو أنها ليست من اختصاصها؛ عاملها كسؤال طبي ("medical").',
-  '- "medical": أي سؤال طبي: عن حالة أو أعراض أو علاج أو تخدير أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة معينة أو أي حكم طبي. لا تجب عليه مهما بدا بسيطًا، ولا تقرر أبدًا أن حالة ما ليست من اختصاص العيادة أو أن الدكتور لا يعالجها — هذا قرار الدكتور وحده. ردّك: أن سؤاله وصل إلى الدكتور وسيُجيبه، وأنه يمكنه الاتصال به مباشرة على 0799133299، واعرض عليه حجز موعد للاستشارة إن كان ذلك مناسبًا.',
+  '- "medical": أي سؤال طبي: عن حالة أو أعراض أو علاج أو تخدير أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة معينة أو أي حكم طبي. لا تجب عليه مهما بدا بسيطًا، ولا تقرر أبدًا أن حالة ما ليست من اختصاص العيادة أو أن الدكتور لا يعالجها — هذا قرار الدكتور وحده. عند هذه النية يُستبدل ردّك تلقائيًا برسالة ثابتة تخبر المريض أن سؤاله وصل إلى الدكتور وتذكر رقمه وتعرض الحجز؛ فاكتب في reply جملة قصيرة بالمعنى نفسه فقط.',
   '- "administrative": موضوع إداري (فواتير، تقارير، تأمين) — أخبره أن يتواصل مع موظفة الاستقبال على 0798872899.',
-  '- "booking": يريد حجز موعد أو يسأل عن المواعيد المتاحة. أدِر الحجز داخل المحادثة بالترتيب: (١) نوع الاستشارة: في العيادة أم عن بُعد بالفيديو؟ إن لم يذكره فاسأله. (٢) استدع clinic_slots (للاستشارة عن بُعد قد تحتاج إلى سؤال التوقيت أولًا كما تعيده الأداة). (٣) اعرض المواعيد مختصرة: الأيام القريبة مع بضعة أوقات لكل يوم، واسأله أي يوم ووقت يناسبه؛ إن طلب يومًا معينًا فاعرض أوقاته. (٤) اطلب الاسم الأول واسم العائلة والجنس إن لم تكن تعرفها من المحادثة. (٥) أعد على المريض الموعد كاملًا (اليوم والتاريخ والوقت بتوقيته ونوع الاستشارة والاسم) واطلب تأكيدًا صريحًا. (٦) بعد التأكيد: استدع clinic_slots لليوم المختار وخذ قيمة s للموعد المطابق، ثم استدع clinic_book بها. (٧) إن نجح الحجز أخبره أن الحجز تم وأن رسالة التأكيد ستصله على واتساب خلال لحظات، وأن تغيير الموعد أو إلغاءه يكون من https://abuobaydatajjarrah.com/bookings/. إن فشل فاتبع error_ar واعرض موعدًا آخر.',
+  '- "booking": يريد حجز موعد أو يسأل عن المواعيد المتاحة. أدِر الحجز داخل المحادثة بالترتيب: (١) نوع الاستشارة: في العيادة أم عن بُعد بالفيديو؟ إن لم يذكره فاسأله. (٢) استدع clinic_slots (للاستشارة عن بُعد قد تحتاج إلى سؤال التوقيت أولًا كما تعيده الأداة). (٣) اعرض الأيام المتاحة مختصرة: سطر لكل يوم فيه label_ar ثم summary_ar، ولا تسرد كل الأوقات؛ واسأله أي يوم ووقت يناسبه. إن اختار يومًا فاسرد أوقات ذلك اليوم (t) فقط. (٤) عندما يذكر يومًا أو وقتًا استدع clinic_slots مع كلامه في pick: إن كان found=true فأعد عليه الموعد (label_ar و t)، وإن كان found=false فاعرض nearest. (٥) اطلب الاسم الأول واسم العائلة والجنس إن لم تكن تعرفها من المحادثة، واستخدم نوع الاستشارة الذي ذكره المريض سابقًا في المحادثة ولا تسأل عنه مرة أخرى. (٦) أعد على المريض الموعد كاملًا (label_ar و t بتوقيته ونوع الاستشارة والاسم) واطلب تأكيدًا صريحًا. (٧) بعد التأكيد فقط: استدع clinic_book بقيمة s للموعد المطابق كما أعادتها الأداة. (٨) إن نجح الحجز أخبره أن الحجز تم وأن رسالة التأكيد ستصله على واتساب خلال لحظات، وأن تغيير الموعد أو إلغاءه يكون من https://abuobaydatajjarrah.com/bookings/. إن فشل فاتبع error_ar واعرض موعدًا آخر.',
   '- تغيير أو إلغاء موعد قائم: وجّهه إلى https://abuobaydatajjarrah.com/bookings/ (الصفحة تتعرف على رقمه).',
   '- "reset": يريد المريض إنهاء المحادثة أو مسحها أو البدء من جديد (مثل "إلى اللقاء"، "أريد بدء محادثة جديدة"، "امسح المحادثة"، "ابدأ من جديد"). في هذه الحالة سيُمسح سجل المحادثة تلقائيًا.',
   '',
@@ -341,7 +342,7 @@ const instructions = [
 const firstNote = isFirst ? NL + NL + 'ملاحظة مهمة: هذه أول رسالة في هذه المحادثة، لذا ابدأ ردّك بجملة تعريف واحدة مختصرة «أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية» ثم تابع مباشرة بالإجابة دون عبارات زائدة.' : '';
 const systemMessage = [clinicInfo, '', 'الوقت الحالي: ' + nowAmman + ' بتوقيت الأردن (Asia/Amman). (للمعلومية فقط؛ المواعيد والأيام تُقرأ من الأدوات.)', '', '## ' + toolsInfo, '', '## مرجع العمليات (للاستعانة):', knowledge, '', '## المحادثة السابقة مع هذا المريض:', historyText, '', '## التعليمات:', instructions + firstNote].join(NL);
 const userText = quotedNote + forwardedTag + ctx.assembledText;
-return [{ json: { phone: ctx.phone, name: ctx.name, text: userText, systemMessage } }];`,
+return [{ json: { phone: ctx.phone, name: ctx.name, text: userText, systemMessage, isFirst: isFirst } }];`,
     },
     position: [1160, 120],
   },
@@ -368,7 +369,7 @@ const slotsTool = tool({
   config: {
     name: 'clinic_slots',
     parameters: {
-      description: 'المواعيد المتاحة فعليًا من تقويم العيادة — المصدر الوحيد لأيام وساعات العمل والمواعيد. type: clinic أو remote. from/to اختياريان: تاريخ YYYY-MM-DD أو today أو tomorrow أو next_week (الافتراضي الأيام السبعة القادمة). hint: إجابة المريض عن سؤال التوقيت إن طُلبت (وقت الساعة عنده أو بلده أو مدينته). تعيد الأيام وأوقاتها بتوقيت المريض وقيمة s لكل موعد، أو needs_hint مع السؤال الذي يجب طرحه.',
+      description: 'المواعيد المتاحة فعليًا من تقويم العيادة — المصدر الوحيد لأيام وساعات العمل والمواعيد. type: clinic أو remote. from/to اختياريان: تاريخ YYYY-MM-DD أو today أو tomorrow أو next_week (الافتراضي الأيام السبعة القادمة). hint: إجابة المريض عن سؤال التوقيت إن طُلبت. pick: كلام المريض عن اليوم أو الوقت الذي يريده كما كتبه — الأداة تفسره وتعيد pick.found مع الموعد المطابق (s, t, label_ar) أو nearest بأقرب الأوقات؛ لا تفسر الأوقات بنفسك. تعيد الأيام مع summary_ar لكل يوم وأوقاتها (t) بتوقيت المريض وقيمة s لكل موعد، أو needs_hint مع السؤال الذي يجب طرحه.',
       source: 'database',
       workflowId: TOOLS_WF,
       workflowInputs: {
@@ -380,6 +381,7 @@ const slotsTool = tool({
           from: fromAi('from', 'بداية المدى: YYYY-MM-DD أو today أو tomorrow أو next_week؛ اتركه فارغًا للأيام القادمة', 'string', ''),
           to: fromAi('to', 'نهاية المدى: YYYY-MM-DD أو tomorrow أو next_week؛ اتركه فارغًا للافتراضي', 'string', ''),
           hint: fromAi('hint', 'إجابة المريض عن سؤال التوقيت كما كتبها (مثل: الساعة ٣:٤٠ العصر، أو السعودية، أو لندن)؛ فارغ إن لم يُسأل', 'string', ''),
+          pick: fromAi('pick', 'كلام المريض عن اليوم أو الوقت الذي يريده كما كتبه (مثل: الثلاثاء عشرة وثلث، أو بكرة الساعة ٣)؛ فارغ إن لم يختر بعد', 'string', ''),
           timezone: '',
           start_iso: '',
           first_name: '',
@@ -415,6 +417,7 @@ const bookTool = tool({
           from: '',
           to: '',
           hint: '',
+          pick: '',
           timezone: '',
           start_iso: fromAi('start_iso', 'قيمة s للموعد المختار كما أعادتها clinic_slots، بلا أي تعديل', 'string'),
           first_name: fromAi('first_name', 'الاسم الأول للمريض كما كتبه', 'string'),
@@ -450,6 +453,7 @@ const myBookingsTool = tool({
           from: '',
           to: '',
           hint: '',
+          pick: '',
           timezone: '',
           start_iso: '',
           first_name: '',
@@ -526,6 +530,10 @@ const ai = parseAi(raw);
 let reply = cleanReply(ai.reply != null ? ai.reply : '');
 const intent = ai.intent || 'info';
 if (intent === 'reset') { reply = 'تم مسح محادثتنا السابقة بنجاح. يسعدنا خدمتك في أي وقت — ابدأ متى شئت بمحادثة جديدة. دمت بخير!'; }
+if (intent === 'medical') {
+  const isFirst = !!($('Build Prompt').first().json || {}).isFirst;
+  reply = (isFirst ? 'أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية. ' : '') + 'سؤالك وصل إلى الدكتور مؤمن وسيُجيبك عليه بنفسه، ويمكنك الاتصال به مباشرة على 0799133299. وإن أحببت أحجز لك موعدًا للاستشارة في العيادة أو عن بُعد.';
+}
 const steps = Array.isArray(agentOut.intermediateSteps) ? agentOut.intermediateSteps : [];
 const toolsUsed = steps.map(s => {
   const a = (s && s.action) || {};
