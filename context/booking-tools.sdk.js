@@ -15,6 +15,9 @@ import { workflow, node, trigger, newCredential, switchCase, expr } from '@n8n/w
 //   timezone  an IANA zone if the model knows one (optional)
 //   start_iso the chosen slot's `s` value, verbatim from a slots result   (book)
 //   first_name, last_name, gender (ذكر|أنثى), notes                        (book)
+//   trusted   'yes' when the caller is the conversation's state machine (deterministic code): the model-era
+//             gates on book (draft + explicit yes) are skipped; start_iso is used as given
+//   uid       the patient's existing booking uid                                 (cancel, reschedule)
 //
 // A booking made here takes the website's exact path: the JWT {phone} is minted with the same
 // credential the site uses, Cal.com posts BOOKING_REQUESTED, Autoconfirm checks the token against
@@ -49,6 +52,8 @@ const toolsTrigger = trigger({
           { name: 'last_name', type: 'string' },
           { name: 'gender', type: 'string' },
           { name: 'notes', type: 'string' },
+          { name: 'trusted', type: 'string' },
+          { name: 'uid', type: 'string' },
         ],
       },
     },
@@ -297,7 +302,11 @@ if (action === 'slots') {
   if (to < from) to = addDays(from, 6);
   if (addDays(from, 13) < to) to = addDays(from, 13);
   const pickRaw = S(inp.pick);
-  if (pickRaw) {
+  if (pickRaw && /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}/.test(pickRaw) && !isNaN(new Date(pickRaw).getTime())) {
+    const dIso = new Date(pickRaw);
+    out.pick = { raw: pickRaw, iso: dIso.toISOString(), day: localYmd(tz, dIso), minutes: null };
+    from = out.pick.day; to = out.pick.day;
+  } else if (pickRaw) {
     const pN = normAr(pickRaw);
     const isYes = !/\\d/.test(pN) && weekdayFromText(pN) < 0 && /(^|\\s)(نعم|اي|ايوه|ايوا|اه|آه|اكيد|تمام|موافق|موافقه|اوك|اوكي|ok|yes|صح|ماشي|خلص|ممتاز|يناسبني|مناسب|بناسبني|زين|طيب|هذا|هاد|هاي|نفسه|الاول|الاولي|الثاني|التاني)(\\s|$)/.test(pN);
     if (isYes && proposal && proposal.s) {
@@ -324,6 +333,28 @@ if (action === 'book') {
   // HARD GATES (16 Nov 2026, after a test booking leaked into production):
   // 1. only the slot the patient picked through clinic_slots (the stored draft) can be booked — the model's start_iso is not trusted;
   // 2. the patient's latest message must be an explicit yes to an assistant message that asked for confirmation.
+  const trusted = S(inp.trusted).toLowerCase() === 'yes';
+  if (trusted) {
+    const startIsoT = S(inp.start_iso);
+    const dT = new Date(startIsoT);
+    if (!startIsoT || isNaN(dT.getTime())) { out.result = { ok: false, error: 'invalid_start_iso', error_ar: 'قيمة الموعد غير صالحة.' }; return [{ json: out }]; }
+    if (dT.getTime() < NOW.getTime() + 45 * 60000) { out.result = { ok: false, error: 'too_soon', error_ar: 'هذا الموعد قريب جدًا أو مضى.' }; return [{ json: out }]; }
+    const firstT = S(inp.first_name), lastT = S(inp.last_name);
+    if (!firstT || !lastT) { out.result = { ok: false, error: 'missing_name', error_ar: 'الاسم ناقص.' }; return [{ json: out }]; }
+    const gT = normAr(S(inp.gender));
+    const genderT = /انثي|انثى|أنثى|female|f$|^f\\b|مرا|سيده|سيدة|بنت|woman|girl/.test(gT) ? 'أنثى' : 'ذكر';
+    out.route = 'book';
+    out.attendee_email = phone + '@sms.cal.com';
+    out.book_body = {
+      eventTypeId: EVENT[out.type],
+      start: dT.toISOString(),
+      attendee: { name: firstT + ' ' + lastT, phoneNumber: '+' + phone, timeZone: tz, language: 'ar' },
+      bookingFieldsResponses: { attendeePhoneNumber: '+' + phone, gender: genderT, notes: S(inp.notes) || '' },
+      metadata: { source: 'whatsapp' },
+    };
+    out.booking_display_ar = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(dT);
+    return [{ json: out }];
+  }
   if (!draft || !draft.s) { out.result = { ok: false, error: 'no_draft', error_ar: 'لا يوجد موعد مختار بعد. استدعِ clinic_slots مع كلام المريض عن اليوم والوقت في pick أولًا، ثم أعد الموعد عليه واطلب تأكيده.' }; return [{ json: out }]; }
   const convo = history.filter((m) => m && m.role !== 'meta');
   let lastUser = null, lastAssistant = null;
@@ -354,6 +385,23 @@ if (action === 'book') {
   out.booking_display_ar = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
   return [{ json: out }];
 }
+if (action === 'cancel' || action === 'reschedule') {
+  const uid = S(inp.uid);
+  if (!uid) { out.result = { ok: false, error: 'missing_uid', error_ar: 'لا يوجد موعد محدد.' }; return [{ json: out }]; }
+  out.route = 'manage'; out.manage = action; out.uid = uid; out.attendee_email = phone + '@sms.cal.com';
+  if (action === 'reschedule') {
+    const startIsoR = S(inp.start_iso); const dR = new Date(startIsoR);
+    if (!startIsoR || isNaN(dR.getTime())) { out.result = { ok: false, error: 'invalid_start_iso', error_ar: 'قيمة الموعد الجديد غير صالحة.' }; return [{ json: out }]; }
+    if (dR.getTime() < NOW.getTime() + 45 * 60000) { out.result = { ok: false, error: 'too_soon', error_ar: 'هذا الموعد قريب جدًا أو مضى.' }; return [{ json: out }]; }
+    out.manage_body = { start: dR.toISOString(), reschedulingReason: 'بطلب من المريض عبر واتساب' };
+    out.manage_url = 'https://api.cal.com/v2/bookings/' + uid + '/reschedule';
+    out.booking_display_ar = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(dR);
+  } else {
+    out.manage_body = { cancellationReason: 'بطلب من المريض عبر واتساب' };
+    out.manage_url = 'https://api.cal.com/v2/bookings/' + uid + '/cancel';
+  }
+  return [{ json: out }];
+}
 out.result = { ok: false, error: 'unknown_action', detail: action };
 return [{ json: out }];`,
     },
@@ -373,6 +421,7 @@ const routeSwitch = switchCase({
           { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r1', leftValue: expr('{{ $json.route }}'), rightValue: 'slots', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'slots' },
           { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r2', leftValue: expr('{{ $json.route }}'), rightValue: 'book', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'book' },
           { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r3', leftValue: expr('{{ $json.route }}'), rightValue: 'bookings', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'bookings' },
+          { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r4', leftValue: expr('{{ $json.route }}'), rightValue: 'manage', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'manage' },
         ],
       },
       looseTypeValidation: true,
@@ -516,11 +565,15 @@ for (let d = p.start_date; d <= p.end_date; d = addDays(d, 1)) {
   const arr = Array.isArray(res.data[d]) ? res.data[d] : [];
   if (!arr.length) { noSlots.push(d); continue; }
   const first = new Date(arr[0].start);
-  const slots = arr.map((s) => { const dt = new Date(s.start); return { s: dt.toISOString(), t: timeFmt.format(dt), _min: localMinutes(dt) }; });
+  const slots = arr.map((s) => { const dt = new Date(s.start); const mn = localMinutes(dt); return { s: dt.toISOString(), t: timeFmt.format(dt), h: Math.floor(mn / 60), _min: mn }; });
   days.push({ date: d, label_ar: dayFmt.format(first), summary_ar: 'من ' + slots[0].t + ' إلى ' + slots[slots.length - 1].t + ' (' + toArabicDigits(String(slots.length)) + ' موعدًا، كل ٢٠ دقيقة)', slots });
 }
 let pick = null;
-if (p.pick) {
+if (p.pick && p.pick.iso) {
+  let found = null;
+  for (const day of days) { for (const sl of day.slots) { if (sl.s === p.pick.iso) { found = { s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date }; break; } } if (found) break; }
+  pick = found ? { found: true, s: found.s, t: found.t, label_ar: found.label_ar, date: found.date } : { found: false, day_requested: p.pick.day, day_has_slots: days.length > 0, nearest: [], note_ar: 'الموعد الذي اختاره المريض لم يعد متاحًا.' };
+} else if (p.pick) {
   const wanted = Array.isArray(p.pick.minutes) ? p.pick.minutes : [];
   const pool = p.pick.day ? days.filter((x) => x.date === p.pick.day) : days;
   let found = null;
@@ -812,6 +865,122 @@ const returnExisting = node({
   output: [{ ok: false, error: 'existing_booking' }],
 });
 
+const getOwned = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.3,
+  config: {
+    name: 'Get Owned Bookings',
+    parameters: {
+      method: 'GET',
+      url: 'https://api.cal.com/v2/bookings',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendQuery: true,
+      specifyQuery: 'keypair',
+      queryParameters: { parameters: [
+        { name: 'attendeeEmail', value: expr("{{ $('Prepare').first().json.attendee_email }}") },
+        { name: 'status', value: 'upcoming' },
+        { name: 'take', value: '10' },
+      ] },
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'cal-api-version', value: CAL_BOOKINGS_VERSION }] },
+      options: { response: { response: { neverError: true, responseFormat: 'json' } } },
+    },
+    credentials: { httpBearerAuth: CAL_CRED },
+    position: [-420, 900],
+  },
+  output: [{ status: 'success', data: [] }],
+});
+
+const verifyOwner = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Verify Owner',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const p = $('Prepare').first().json;
+const res = $input.first().json || {};
+const list = (res.status === 'success' && Array.isArray(res.data)) ? res.data : [];
+const mine = list.find((b) => b && b.uid === p.uid);
+if (!mine) return [{ json: { owned: 'no', result: { ok: false, error: 'not_owned', error_ar: 'هذا الموعد ليس من مواعيد هذا الرقم أو لم يعد قائمًا.' } } }];
+return [{ json: { owned: 'yes', uid: p.uid, body: p.manage_body, url: p.manage_url } }];` },
+    position: [-200, 900],
+  },
+  output: [{ owned: 'yes', uid: 'abc', body: {}, url: 'https://api.cal.com/v2/bookings/abc/cancel' }],
+});
+
+const ownerGate = node({
+  type: 'n8n-nodes-base.if',
+  version: 2.2,
+  config: {
+    name: 'Owned?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 },
+        conditions: [{ id: 'o1', leftValue: expr('{{ $json.owned }}'), rightValue: 'yes', operator: { type: 'string', operation: 'equals' } }],
+        combinator: 'and',
+      },
+      options: {},
+    },
+    position: [-20, 900],
+  },
+  output: [{ owned: 'yes', uid: 'abc', body: {}, url: 'https://api.cal.com/v2/bookings/abc/cancel' }],
+});
+
+const returnNotOwned = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Return Not Owned',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `return [{ json: $('Verify Owner').first().json.result }];` },
+    position: [200, 1040],
+  },
+  output: [{ ok: false, error: 'not_owned' }],
+});
+
+const manageCall = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.3,
+  config: {
+    name: 'Cancel Or Reschedule',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $json.url }}'),
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'cal-api-version', value: CAL_BOOKINGS_VERSION }, { name: 'Content-Type', value: 'application/json' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.body) }}'),
+      options: { response: { response: { neverError: true, responseFormat: 'json' } } },
+    },
+    credentials: { httpBearerAuth: CAL_CRED },
+    position: [200, 900],
+  },
+  output: [{ status: 'success', data: { uid: 'abc', status: 'cancelled' } }],
+});
+
+const formatManage = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Format Manage',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const p = $('Prepare').first().json;
+const res = $input.first().json || {};
+if (res.status === 'success' && res.data) {
+  if (p.manage === 'cancel') return [{ json: { ok: true, action: 'cancel', uid: p.uid, status: res.data.status || 'cancelled' } }];
+  return [{ json: { ok: true, action: 'reschedule', uid: res.data.uid || p.uid, status: res.data.status || '', when_ar: p.booking_display_ar, start: res.data.start || '' } }];
+}
+const msg = (res.error && (res.error.message || res.error.code)) || res.message || JSON.stringify(res).slice(0, 300);
+return [{ json: { ok: false, error: p.manage + '_failed', error_ar: 'تعذّر إتمام الطلب الآن.', detail: msg } }];` },
+    position: [420, 900],
+  },
+  output: [{ ok: true, action: 'cancel', uid: 'abc', status: 'cancelled' }],
+});
+
 const signToken = node({
   type: 'n8n-nodes-base.jwt',
   version: 1,
@@ -948,6 +1117,8 @@ const list = res.data.filter((b) => b && b.start && ['accepted', 'pending'].incl
     const mins = Math.round((d.getTime() - now) / 60000);
     return {
       uid: b.uid,
+      start: b.start,
+      timezone: tz,
       type: slug === 'remote' ? 'remote' : 'clinic',
       type_ar: slug === 'remote' ? 'استشارة عن بُعد (فيديو)' : 'موعد في العيادة',
       status: b.status,
@@ -971,4 +1142,5 @@ export default workflow('dads-clinic-booking-tools', 'Dads Clinic-Booking Tools'
     .onCase(0, returnResult)
     .onCase(1, saveTimezone.to(writeNeeded.onTrue(writeTimezone.to(getSlots.to(formatSlots.to(draftRow.to(draftNeeded.onTrue(saveDraft.to(returnSlots)).onFalse(skipDraft.to(returnSlots))))))).onFalse(skipTimezone.to(getSlots))))
     .onCase(2, getExisting.to(existingCheck.to(existingGate.onTrue(returnExisting).onFalse(signToken.to(assembleBody.to(createBooking.to(formatBooking.to(clearDraft.to(clearNeeded.onTrue(saveCleared.to(returnBooking)).onFalse(keepDraft.to(returnBooking)))))))))))
-    .onCase(3, getBookings.to(formatBookings)));
+    .onCase(3, getBookings.to(formatBookings))
+    .onCase(4, getOwned.to(verifyOwner.to(ownerGate.onTrue(manageCall.to(formatManage)).onFalse(returnNotOwned)))));
