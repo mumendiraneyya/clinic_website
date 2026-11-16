@@ -272,5 +272,5 @@ curl -s -X POST "https://graph.facebook.com/v21.0/$WA_ACCOUNT_ID/message_templat
 ## Planned Enhancements
 
 - ~~**Conversation history** for WhatsApp AI~~ ✅ **Done** — plus fragment debouncing and procedure knowledge, extracted into a sub-workflow. See [whatsapp-ai-conversation.md](whatsapp-ai-conversation.md) (which also carries the remaining TODO: style/tone polish, privacy-page update).
-- **Booking via WhatsApp bot:** Cal.com API integration for checking slots and rescheduling in conversation
+- ~~**Booking via WhatsApp bot**~~ ✅ **Done 16 Nov 2026** — `clinic_slots` / `clinic_book` / `clinic_my_bookings` through `Dads Clinic-Booking Tools`; see [whatsapp-ai-conversation.md](whatsapp-ai-conversation.md) § Booking tools. Reschedule/cancel in conversation: phase 2.
 - **SMS-based V2 verification:** Same user-initiated code pattern but via SMS instead of WhatsApp

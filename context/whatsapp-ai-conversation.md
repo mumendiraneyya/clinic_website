@@ -286,6 +286,67 @@ config (put multiline `jsCode` in **backtick literals**, not `[...].join('\n')`)
 
 ---
 
+## Booking tools (16 Nov 2026) — clinic_slots / clinic_book / clinic_my_bookings
+
+Since 16 Nov 2026 the agent has three tools, all backed by **one** sub-workflow, `Dads Clinic-Booking Tools`
+(`IE2DmTy16BoXemgy`, source `context/booking-tools.sdk.js`), attached as *Call n8n Workflow* tool nodes in
+`whatsapp-ai-conversation.sdk.js`. Design and the two incidents that motivated it: second brain,
+`context/orwatech/dad-clinic.md` § *The bot's upgrade* and `dad-clinic-bot.matter.md`. The principle: **the bot
+never states availability or scope from its own head** — hours and specialities are gone from the prompt; the
+calendar answers through `clinic_slots`; a `medical` intent gets a **fixed reply in code** (`Prepare Reply`), so
+the 24 Sep 2026 "not our speciality" sentence cannot be composed again.
+
+- **Phone is never AI-filled.** Each tool node maps `phone` from `$('Claim & Assemble').first().json.phone`;
+  the model fills only `type`, `from`/`to`, `hint`, `pick`, names, gender, notes via `$fromAI`.
+- **No date/time arithmetic by the model.** `clinic_slots` returns each slot's `s` (ISO, UTC) and `t`
+  (display, patient's zone, Arabic-Indic digits), per-day `summary_ar`, `days_without_slots_ar`. `pick` takes the
+  patient's own words ("الثلاثاء عشرة وثلث", "بكرة الساعة ٣") and returns `pick.found` with the exact slot or
+  `nearest`. Weekday names, today/tomorrow/next_week, Arabic hour words and "ونص/وثلث/إلا ربع" are parsed in
+  the tool (`Prepare` Code node).
+- **Time zone (remote only; clinic is always Asia/Amman):** phone prefix → IANA table; else the stored zone;
+  else `hint` (a clock reading → offset → zone, a place, a UTC offset, "like Amman"); a multi-zone prefix with no
+  hint returns `needs_hint` + `question_ar`, which the model relays verbatim. The zone is persisted as a
+  `meta` entry in the `chat_history` blob (`wamid: meta:timezone`); the logger keeps `meta` entries outside its
+  40-message trim, `Build Prompt` hides them from the transcript. The booking passes it as `attendee.timeZone`.
+- **Draft state:** a found `pick` stores `meta:draft` {type, s, t, label_ar, timezone}; `Build Prompt` renders it
+  as "حجز جارٍ" with what is still missing; `clinic_book` books **only the draft** (the model's `start_iso` is
+  ignored) and clears it on success.
+- **Hard gates on `clinic_book`** (added after a test booking leaked to production on 16 Nov): `no_draft` unless a
+  pick found a slot; `not_confirmed` unless the patient's latest message is an explicit yes (regex) **and** the
+  previous assistant message asked for confirmation. The model tends to call `clinic_book` one turn early; the
+  gate turns that into the confirmation question.
+- **Same rails as the website:** the tool mints the JWT `{phone, iat}` with *Dads Clinic-JWT Tokens for Verifying
+  Phone Numbers* and posts `POST /v2/bookings` (`cal-api-version 2024-08-13`, bearer *Cal.com API Token* bound by
+  **id** `kS5lmFm9lxUmOHxv` — the MCP does not auto-bind generic HTTP credentials) with `attendee.phoneNumber`,
+  `bookingFieldsResponses.{attendeePhoneNumber, verificationToken, gender, notes}`, `metadata.source=whatsapp`.
+  Cal.com → `BOOKING_REQUESTED` → Autoconfirm → `BOOKING_CREATED` → hub → reminders, unchanged. Verified
+  end-to-end on 16 Nov with a real remote booking on Orwa's number (uid `vwwHaGuUjyiK4cmbpe5wRg`, cancelled).
+- **Known inherited edge:** the hub's confirmation to the patient gives the hour in Amman time with the zone
+  named, even for a remote patient abroad (the website flow does the same) — a phase-2 item.
+
+### Deploying (the n8n MCP over HTTP, from a shell)
+
+`scripts/n8n-mcp.py <tool> '<json>'` or `scripts/n8n-mcp.py <tool> <args.json> --file` speaks the n8n MCP server
+(`.mcp.json` bearer; sets a User-Agent, Cloudflare 403s Python's default). Tools: `validate_workflow`,
+`update_workflow`, `publish_workflow`, `execute_workflow`, `get_execution`, `search_nodes`, `get_node_types`.
+Sequence for the conversation or tools workflow: edit the `.sdk.js` → `validate_workflow` → `update_workflow`
+(draft) → **`publish_workflow`** (live). Gotchas met on 16 Nov:
+
+- A **tool sub-workflow must be published** or every call returns *"Workflow is not active"* — and the agent
+  then retries until `maxIterations`.
+- The parser turns `\n` inside Code-node template literals into a real line break (the old external MCP did
+  not): use `const NL = String.fromCharCode(10)` instead of `\n` escapes; `\d`, `\s`, `\u2060` survive.
+- `.map()` and other real code in node config is a "security violation" — write arrays out literally.
+- Credentials: dedicated nodes resolve `newCredential('name')`; generic HTTP auth and anything that must never
+  be dropped is bound as `{ id, name }` (ids: `select id,name,type from credentials_entity`).
+- **Staging**: `Dads Clinic-WhatsApp AI Conversation STAGING (silent)` (`dZ7IHZfGwgtILMs0`) is the same code
+  with the WhatsApp send, Telegram log and doctor/assistant forwards replaced by no-ops; the harnesses
+  `Dads Clinic-Conversation STAGING TEST` (`fdPzp0g05FSWWozG`) and `Dads Clinic-Booking Tools TEST`
+  (`gQCbfMXM43oWvxJt`) are webhook → Execute Workflow shells, **unpublished**, driven with
+  `execute_workflow {"executionMode":"manual","inputs":{"type":"webhook","webhookData":{"method":"POST","body":{…}}}}`.
+  ⚠️ A `clinic_book` through staging is a **real** booking (the tools workflow is live): never confirm a
+  booking from a made-up number — the 16 Nov leak reached the doctor's Telegram.
+
 ## TODO — next Claude Code session
 
 ### 1. Apply style & tone fixes (the main remaining polish) — ✅ DONE
