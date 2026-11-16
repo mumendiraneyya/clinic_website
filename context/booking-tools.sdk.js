@@ -186,8 +186,14 @@ function parseClock(h) {
   if (/ونص|و نص|ونصف|و نصف|half/.test(s)) min = 30;
   else if (/الا ربع|إلا ربع|quarter to/.test(s)) { min = 45; hour -= 1; }
   else if (/وربع|و ربع|quarter past/.test(s)) min = 15;
-  else if (/الا ثلث|إلا ثلث/.test(s)) { min = 40; hour -= 1; }
-  else if (/وثلث|و ثلث/.test(s)) min = 20;
+  else if (/الا ثلث|إلا ثلث|الا عشرين|إلا عشرين/.test(s)) { min = 40; hour -= 1; }
+  else if (/الا عشر|إلا عشر/.test(s)) { min = 50; hour -= 1; }
+  else if (/الا خمس|إلا خمس/.test(s)) { min = 55; hour -= 1; }
+  else if (/وثلث|و ثلث|وعشرين|و عشرين/.test(s)) min = 20;
+  else if (/واربعين|و اربعين|وأربعين/.test(s)) min = 40;
+  else if (/وخمسه واربعين|وخمسة وأربعين|و خمسه و اربعين/.test(s)) min = 45;
+  else if (/وعشره|و عشره|وعشرة/.test(s)) min = 10;
+  else if (/وخمسه|و خمسه|وخمسة/.test(s)) min = 5;
   if (hour < 0) hour += 12;
   if (hour > 23 || min > 59) return null;
   const pm = /\\bpm\\b|مساء|عصر|العصر|ظهر|الظهر|ليل|الليل|المغرب|العشاء|بعد الظهر/.test(s);
@@ -207,10 +213,11 @@ function normOff(off) { while (off <= -720) off += 1440; while (off > 840) off -
 let history = [];
 try { history = JSON.parse(histRow.history || '[]'); } catch (e) { history = []; }
 if (!Array.isArray(history)) history = [];
-let stored = null, draft = null;
+let stored = null, draft = null, proposal = null;
 for (const m of history) {
   if (m && m.role === 'meta' && m.wamid === 'meta:timezone') { try { stored = JSON.parse(m.text); } catch (e) { stored = null; } }
   if (m && m.role === 'meta' && m.wamid === 'meta:draft') { try { draft = JSON.parse(m.text); } catch (e) { draft = null; } }
+  if (m && m.role === 'meta' && m.wamid === 'meta:proposal') { try { proposal = JSON.parse(m.text); } catch (e) { proposal = null; } }
 }
 
 function resolveZone() {
@@ -264,7 +271,7 @@ if (out.type === 'remote' && (!stored || stored.timezone !== tz) && basis !== 'm
   out.history_out = JSON.stringify(rest);
 }
 
-const WEEKDAYS = [/الاحد|الأحد|sunday|sun\b/, /الاثنين|الإثنين|الاتنين|monday|mon\b/, /الثلاثاء|الثلاثا|التلات|tuesday|tue/, /الاربعاء|الأربعاء|الاربعا|wednesday|wed/, /الخميس|thursday|thu/, /الجمعه|الجمعة|friday|fri\b/, /السبت|saturday|sat\b/];
+const WEEKDAYS = [/الاحد|الأحد|sunday|sun\\b/, /الاثنين|الإثنين|الاتنين|monday|mon\\b/, /الثلاثاء|الثلاثا|التلات|tuesday|tue/, /الاربعاء|الأربعاء|الاربعا|wednesday|wed/, /الخميس|thursday|thu/, /الجمعه|الجمعة|friday|fri\\b/, /السبت|saturday|sat\\b/];
 function weekdayFromText(sN) { for (let i = 0; i < 7; i++) { if (WEEKDAYS[i].test(sN)) return i; } return -1; }
 function nextWeekday(fromYmd, wd) { const cur = weekdayIndex(fromYmd); const d = (wd - cur + 7) % 7; return addDays(fromYmd, d); }
 function resolveDate(v, dflt) {
@@ -292,13 +299,19 @@ if (action === 'slots') {
   const pickRaw = S(inp.pick);
   if (pickRaw) {
     const pN = normAr(pickRaw);
-    let day = null;
-    const wd = weekdayFromText(pN);
-    if (wd >= 0) day = nextWeekday(today, wd);
-    else { const rd = resolveDate(pickRaw, null); if (rd) day = rd; }
-    const clk = parseClock(pickRaw.replace(/\d{4}-\d{2}-\d{2}/, ''));
-    out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null };
-    if (day) { from = day; to = day; }
+    const isYes = !/\\d/.test(pN) && weekdayFromText(pN) < 0 && /(^|\\s)(نعم|اي|ايوه|ايوا|اه|آه|اكيد|تمام|موافق|موافقه|اوك|اوكي|ok|yes|صح|ماشي|خلص|ممتاز|يناسبني|مناسب|بناسبني|زين|طيب|هذا|هاد|هاي|نفسه|الاول|الاولي|الثاني|التاني)(\\s|$)/.test(pN);
+    if (isYes && proposal && proposal.s) {
+      out.pick = { raw: pickRaw, day: proposal.date, minutes: [proposal.min], from_proposal: true };
+      from = proposal.date; to = proposal.date;
+    } else {
+      let day = null;
+      const wd = weekdayFromText(pN);
+      if (wd >= 0) day = nextWeekday(today, wd);
+      else { const rd = resolveDate(pickRaw, null); if (rd) day = rd; }
+      const clk = parseClock(pickRaw.replace(/\\d{4}-\\d{2}-\\d{2}/, ''));
+      out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null };
+      if (day) { from = day; to = day; }
+    }
   }
   out.route = 'slots'; out.start_date = from; out.end_date = to; out.today_local = today;
   return [{ json: out }];
@@ -318,7 +331,7 @@ if (action === 'book') {
   const uN = normAr(S(lastUser && lastUser.text));
   const aN = normAr(S(lastAssistant && lastAssistant.text));
   const askedConfirm = /تؤكد|تاكيد|تأكيد|يناسبك|موافق|نثبت|اثبت|أثبت|احجز لك|أحجز لك|هل احجز|هل أحجز/.test(aN);
-  const saidYes = /(^|\s|،|,)(نعم|اي|ايوه|ايوا|اه|آه|اكيد|بالتاكيد|تمام|موافق|موافقه|اوك|اوكي|ok|okay|yes|صح|ماشي|اكد|اكدي|اكدوا|ثبت|ثبتوا|احجز|احجزوا|احجزيه|احجزه|خلص|ممتاز|يناسبني|مناسب|زين|طيب)(\s|،|,|\.|!|$)/.test(uN) && !/(^|\s)(لا|مو|ما|ليس|غير|لأ|لاء)(\s)/.test(uN.slice(0, 12));
+  const saidYes = /(^|\\s|،|,)(نعم|اي|ايوه|ايوا|اه|آه|اكيد|بالتاكيد|تمام|موافق|موافقه|اوك|اوكي|ok|okay|yes|صح|ماشي|اكد|اكدي|اكدوا|ثبت|ثبتوا|احجز|احجزوا|احجزيه|احجزه|خلص|ممتاز|يناسبني|مناسب|زين|طيب)(\\s|،|,|\\.|!|$)/.test(uN) && !/(^|\\s)(لا|مو|ما|ليس|غير|لأ|لاء)(\\s)/.test(uN.slice(0, 12));
   if (!askedConfirm || !saidYes) { out.result = { ok: false, error: 'not_confirmed', error_ar: 'لم يؤكد المريض الموعد صراحةً بعد. أعد عليه الموعد كاملًا (' + (draft.label_ar || '') + ' الساعة ' + (draft.t || '') + ') واسأله: هل تؤكد هذا الموعد؟ ولا تحجز قبل أن يجيب بنعم.' }; return [{ json: out }]; }
   const startIso = draft.s;
   const d = new Date(startIso);
@@ -330,6 +343,7 @@ if (action === 'book') {
   const gender = /انثي|انثى|أنثى|female|f$|^f\\b|مرا|سيده|سيدة|بنت|woman|girl/.test(g) ? 'أنثى' : 'ذكر';
   if (!g) { out.result = { ok: false, error: 'missing_gender', error_ar: 'اسأل المريض عن جنسه (ذكر أم أنثى) قبل الحجز؛ يلزم لصياغة رسائل التأكيد.' }; return [{ json: out }]; }
   out.route = 'book';
+  out.attendee_email = phone + '@sms.cal.com';
   out.book_body = {
     eventTypeId: EVENT[out.type],
     start: d.toISOString(),
@@ -494,7 +508,7 @@ const dayFmt = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 
 const timeFmt = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true });
 const hmFmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
 function localMinutes(dt) { const parts = hmFmt.formatToParts(dt); let h = 0, m = 0; for (const x of parts) { if (x.type === 'hour') h = Number(x.value) % 24; if (x.type === 'minute') m = Number(x.value); } return h * 60 + m; }
-function toArabicDigits(str) { return str.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]); }
+function toArabicDigits(str) { return str.replace(/\\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]); }
 function addDays(ymd, n) { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d) + n * 86400000).toISOString().slice(0, 10); }
 const days = [];
 const noSlots = [];
@@ -520,8 +534,8 @@ if (p.pick) {
       for (const w of wanted) { for (const day of pool) { for (const sl of day.slots) { const dd = Math.abs(sl._min - w); if (dd < bestD) { bestD = dd; target = w; } } } }
       if (target == null) target = wanted[wanted.length - 1];
     }
-    for (const day of pool) { for (const sl of day.slots) { alt.push({ s: sl.s, t: sl.t, label_ar: day.label_ar, d: target == null ? 0 : Math.abs(sl._min - target) }); } }
-    alt.sort((a, b) => a.d - b.d); alt = alt.slice(0, 3).map((a) => ({ s: a.s, t: a.t, label_ar: a.label_ar }));
+    for (const day of pool) { for (const sl of day.slots) { alt.push({ s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date, min: sl._min, d: target == null ? 0 : Math.abs(sl._min - target) }); } }
+    alt.sort((a, b) => a.d - b.d); alt = alt.slice(0, 3).map((a) => ({ s: a.s, t: a.t, label_ar: a.label_ar, date: a.date, min: a.min }));
     pick = { found: false, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.' };
   }
 }
@@ -531,9 +545,15 @@ const tzRow = $('Timezone Row').first().json || {};
 let baseHist = [];
 try { baseHist = JSON.parse((tzRow.write === 'yes' && tzRow.history) ? tzRow.history : (p.history_base || '[]')); } catch (e) { baseHist = []; }
 if (pick && pick.found) {
-  const rest = baseHist.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:draft'));
+  const rest = baseHist.filter((m) => !(m && m.role === 'meta' && (m.wamid === 'meta:draft' || m.wamid === 'meta:proposal')));
   rest.push({ wamid: 'meta:draft', role: 'meta', text: JSON.stringify({ type: p.type, s: pick.s, t: pick.t, label_ar: pick.label_ar, timezone: tz, at: new Date().toISOString() }), ts: new Date().toISOString() });
   draftHistory = JSON.stringify(rest);
+} else if (pick && !pick.found && pick.nearest && pick.nearest.length) {
+  const n0 = pick.nearest[0];
+  const rest = baseHist.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:proposal'));
+  rest.push({ wamid: 'meta:proposal', role: 'meta', text: JSON.stringify({ type: p.type, s: n0.s, t: n0.t, label_ar: n0.label_ar, date: n0.date, min: n0.min, timezone: tz, at: new Date().toISOString() }), ts: new Date().toISOString() });
+  draftHistory = JSON.stringify(rest);
+  pick.note_ar = (pick.note_ar || '') + ' إذا قبل المريض الوقت المقترح الأول (' + n0.t + ') فاستدع clinic_slots مع كلامه (مثل: نعم) في pick؛ الأداة تعرف ما اقترحته.';
 }
 const noSlotsAr = noSlots.map((d) => { const [y, m, dd] = d.split('-').map(Number); return new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(Date.UTC(y, m - 1, dd))); });
 return [{ json: {
@@ -643,7 +663,7 @@ const clearDraft = node({
 const b = $('Format Booking').first().json || {};
 let hist = [];
 try { hist = JSON.parse(p.history_base || '[]'); } catch (e) { hist = []; }
-const rest = hist.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:draft'));
+const rest = hist.filter((m) => !(m && m.role === 'meta' && (m.wamid === 'meta:draft' || m.wamid === 'meta:proposal')));
 return [{ json: { phone: p.phone, history: JSON.stringify(rest), write: (b.ok && p.draft) ? 'yes' : 'no' } }];` },
     position: [680, 420],
   },
@@ -715,6 +735,83 @@ const returnBooking = node({
   output: [{ ok: true, uid: 'abc' }],
 });
 
+const getExisting = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.3,
+  config: {
+    name: 'Get Existing Bookings',
+    parameters: {
+      method: 'GET',
+      url: 'https://api.cal.com/v2/bookings',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendQuery: true,
+      specifyQuery: 'keypair',
+      queryParameters: { parameters: [
+        { name: 'attendeeEmail', value: expr("{{ $('Prepare').first().json.attendee_email }}") },
+        { name: 'status', value: 'upcoming' },
+        { name: 'take', value: '5' },
+      ] },
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'cal-api-version', value: CAL_BOOKINGS_VERSION }] },
+      options: { response: { response: { neverError: true, responseFormat: 'json' } } },
+    },
+    credentials: { httpBearerAuth: CAL_CRED },
+    position: [-420, 420],
+  },
+  output: [{ status: 'success', data: [] }],
+});
+
+const existingCheck = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Existing Booking?',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const p = $('Prepare').first().json;
+const res = $input.first().json || {};
+const now = Date.now();
+const list = (res.status === 'success' && Array.isArray(res.data)) ? res.data.filter((b) => b && b.start && ['accepted', 'pending'].includes(String(b.status).toLowerCase()) && new Date(b.start).getTime() > now) : [];
+if (!list.length) return [{ json: { blocked: 'no' } }];
+const b = list.sort((a, c) => new Date(a.start) - new Date(c.start))[0];
+const tz = (p.draft && p.draft.timezone) || 'Asia/Amman';
+const when = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(b.start));
+const typeAr = (b.eventType && b.eventType.slug) === 'remote' ? 'استشارة عن بُعد' : 'موعد في العيادة';
+return [{ json: { blocked: 'yes', result: { ok: false, error: 'existing_booking', existing: { uid: b.uid, when_ar: when, type_ar: typeAr }, error_ar: 'لدى المريض موعد قائم بالفعل: ' + typeAr + ' ' + when + '. لا يمكن حجز موعد ثانٍ من هنا ولا تغيير الموعد من المحادثة بعد؛ أخبره بموعده القائم وأن تغييره أو إلغاءه يكون من https://abuobaydatajjarrah.com/bookings/ أو بالاتصال بالعيادة على 0798872899. لا تقل إنك غيّرت الموعد.' } } }];` },
+    position: [-200, 420],
+  },
+  output: [{ blocked: 'no' }],
+});
+
+const existingGate = node({
+  type: 'n8n-nodes-base.if',
+  version: 2.2,
+  config: {
+    name: 'Blocked By Existing?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 },
+        conditions: [{ id: 'x1', leftValue: expr('{{ $json.blocked }}'), rightValue: 'yes', operator: { type: 'string', operation: 'equals' } }],
+        combinator: 'and',
+      },
+      options: {},
+    },
+    position: [-20, 420],
+  },
+  output: [{ blocked: 'no' }],
+});
+
+const returnExisting = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Return Existing',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `return [{ json: $('Existing Booking?').first().json.result }];` },
+    position: [200, 560],
+  },
+  output: [{ ok: false, error: 'existing_booking' }],
+});
+
 const signToken = node({
   type: 'n8n-nodes-base.jwt',
   version: 1,
@@ -723,7 +820,7 @@ const signToken = node({
     parameters: {
       operation: 'sign',
       useJson: true,
-      claimsJson: expr('{{ JSON.stringify({ phone: $json.phone, iat: Date.now() }) }}'),
+      claimsJson: expr("{{ JSON.stringify({ phone: $('Prepare').first().json.phone, iat: Date.now() }) }}"),
       options: {},
     },
     credentials: { jwtAuth: newCredential('Dads Clinic-JWT Tokens for Verifying Phone Numbers') },
@@ -873,5 +970,5 @@ export default workflow('dads-clinic-booking-tools', 'Dads Clinic-Booking Tools'
   .to(routeSwitch
     .onCase(0, returnResult)
     .onCase(1, saveTimezone.to(writeNeeded.onTrue(writeTimezone.to(getSlots.to(formatSlots.to(draftRow.to(draftNeeded.onTrue(saveDraft.to(returnSlots)).onFalse(skipDraft.to(returnSlots))))))).onFalse(skipTimezone.to(getSlots))))
-    .onCase(2, signToken.to(assembleBody.to(createBooking.to(formatBooking.to(clearDraft.to(clearNeeded.onTrue(saveCleared.to(returnBooking)).onFalse(keepDraft.to(returnBooking))))))))
+    .onCase(2, getExisting.to(existingCheck.to(existingGate.onTrue(returnExisting).onFalse(signToken.to(assembleBody.to(createBooking.to(formatBooking.to(clearDraft.to(clearNeeded.onTrue(saveCleared.to(returnBooking)).onFalse(keepDraft.to(returnBooking)))))))))))
     .onCase(3, getBookings.to(formatBookings)));
