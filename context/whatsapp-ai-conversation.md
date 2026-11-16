@@ -286,6 +286,47 @@ config (put multiline `jsCode` in **backtick literals**, not `[...].join('\n')`)
 
 ---
 
+## Scope A2 (16–17 Nov 2026) — the booking dialogue as a state machine, with buttons
+
+After Orwa's live stress test of the model-driven dialogue (loops on a yes, re-asking, a pretended
+reschedule that double-booked), the dialogue moved **out of the model into code**. The source is now
+**generated**: `scripts/build-conversation-sdk.py` writes `context/whatsapp-ai-conversation.sdk.js`; edit
+the generator, never the output. The state machine `SM(ctx, state, ai, results)` is one pure function
+pasted into three Code nodes — `Decide` (before any tool call), `Decide 2` (after the first), `Compose`
+(final) — because the SDK validator forbids real code in node config; each run asks for at most one more
+tool (`need: yes` + `tool`) or returns the message. Two `Execute Workflow` nodes (`Tool Call 1/2`, both
+`onError: continueRegularOutput`) call `Dads Clinic-Booking Tools` with `trusted: yes`.
+
+- **State** lives in the patient's `chat_history` blob as `meta:state` (`st`: idle → type → day → time →
+  alt → details_name → details_gender → confirm → booked; also hint, existing, cancel_confirm, fallover;
+  plus type, slot, names, gender, existing booking, counters). `State Row` + `Save State` write it after
+  the logger ran; `Build Prompt` reads it and resets a flow idle after 6 h.
+- **The model** (Claude Haiku 4.5, temp 0.2, no tools) only extracts: `{intent, mood, type, when_text,
+  first_name, last_name, gender, answer, reply}`; `reply` is used for info/administrative only. A button
+  tap skips the model (`Is Button?`). While the machine is expecting an answer (name, gender, yes, type…)
+  a short non-question is taken as that answer whatever the model's intent.
+- **Interactive messages** are sent raw to Graph `v21.0/943723358817193/messages` (bearer *Clinic
+  WhatsApp Access Token*, bound by id `Y1EuCsFwJILkYhHb`): reply buttons (≤3, titles ≤20 chars), lists
+  (≤10 rows, titles ≤24, descriptions ≤72), `cta_url` for the fallover. Ids carry the type:
+  `type:clinic|remote`, `day:<type>:<ymd>`, `half:<type>:<ymd>:am|pm`, `slot:<type>:<iso>`,
+  `alt:<type>:<iso>`, `more_days`, `yes`, `other`, `cancelflow`, `g:m`, `g:f`, `chg`, `cxl`, `keep`,
+  `yes_cancel`. The **parent** workflow routes `messages[0].type === "interactive"` to `Extract Message`,
+  which rewrites the text as `[button:<id>] <title>` (edited by the CLI path on 17 Nov; the export before
+  the change is `/root/parent-before-interactive.json` on CT 125). `Claim & Assemble` splits the id off.
+- **Flow**: first booking intent → `bookings` (existing appointment? → buttons تغيير/إلغاء/إبقاء) → type
+  buttons unless stated → day list (one row per day with its summary) → if a day has >10 slots, two
+  half-day rows → time list (≤9 + «يوم آخر») → name (typed) → gender buttons → confirm card
+  «نعم، ثبّت الموعد / وقت آخر / إلغاء» → `book` (or `reschedule` when changing). A typed day/time goes
+  to `clinic_slots pick`; not free → list of nearest alternatives. `cancel` intent → cancel card → `cancel`.
+- **Fallover** (deterministic): three turns without progress in one state, two tool errors in a row, or
+  the model's `mood: frustrated` while in a flow → one `cta_url` message with the `/bookings/` link and the
+  reception number; the machine then answers booking messages with the link only until a tap or a time.
+- Debounce 15 s → 5 s. Medical: fixed sentence in `SM`. Reset clears the blob.
+- **Verified 16–17 Nov on Orwa's number through the silent staging copy**: book → change (Cal.com v2
+  `/bookings/{uid}/reschedule`, new uid, accepted at once) → cancel; and the full button path on test
+  numbers up to the confirm card. Rollback: conversation version `f9180f93-64a7-4d71-afa9-8885e80c8fe2`
+  (model-driven, gated), tools `c6483ef3-…`, parent import of `/root/parent-before-interactive.json`.
+
 ## Booking tools (16 Nov 2026) — clinic_slots / clinic_book / clinic_my_bookings
 
 Since 16 Nov 2026 the agent has three tools, all backed by **one** sub-workflow, `Dads Clinic-Booking Tools`
