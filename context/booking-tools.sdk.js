@@ -1,0 +1,643 @@
+import { workflow, node, trigger, newCredential, switchCase, expr } from '@n8n/workflow-sdk';
+
+// Dads Clinic-Booking Tools — the sub-workflow behind the WhatsApp assistant's three tools
+// (clinic_slots, clinic_book, clinic_my_bookings). One workflow, routed by `action`, so the
+// deterministic logic (time zone, dates, request bodies) lives in one place. The model never
+// does date/time arithmetic: times travel only as values this workflow produced.
+//
+// Inputs (all strings; the caller fixes `action` and `phone`, the model fills the rest):
+//   action    slots | book | bookings
+//   phone     the WhatsApp sender's digits (verified by nature) — never AI-filled
+//   type      clinic | remote            (default clinic)
+//   from, to  YYYY-MM-DD or today|tomorrow|this_week|next_week, in the patient's zone
+//   hint      free text answering "what time is it where you are?" / a place / "like Amman"
+//   timezone  an IANA zone if the model knows one (optional)
+//   start_iso the chosen slot's `s` value, verbatim from a slots result   (book)
+//   first_name, last_name, gender (ذكر|أنثى), notes                        (book)
+//
+// A booking made here takes the website's exact path: the JWT {phone} is minted with the same
+// credential the site uses, Cal.com posts BOOKING_REQUESTED, Autoconfirm checks the token against
+// attendeePhoneNumber and confirms, Cal.com emits BOOKING_CREATED, the notifications hub and the
+// reminders run unchanged. metadata.source=whatsapp is carried for the record only.
+
+const HIST_TABLE = { __rl: true, mode: 'list', value: 'gsAdL9PoCUSCk2aG', cachedResultName: 'chat_history' };
+const CAL_BOOKINGS_VERSION = '2024-08-13';
+const CAL_SLOTS_VERSION = '2024-09-04';
+// the MCP does not auto-bind generic HTTP credentials, so the Cal.com bearer is bound by id (credentials_entity on CT 125)
+const CAL_CRED = { id: 'kS5lmFm9lxUmOHxv', name: 'Cal.com API Token' };
+
+const toolsTrigger = trigger({
+  type: 'n8n-nodes-base.executeWorkflowTrigger',
+  version: 1.1,
+  config: {
+    name: 'When Executed by Parent',
+    parameters: {
+      inputSource: 'workflowInputs',
+      workflowInputs: {
+        values: [
+          { name: 'action', type: 'string' },
+          { name: 'phone', type: 'string' },
+          { name: 'type', type: 'string' },
+          { name: 'from', type: 'string' },
+          { name: 'to', type: 'string' },
+          { name: 'hint', type: 'string' },
+          { name: 'timezone', type: 'string' },
+          { name: 'start_iso', type: 'string' },
+          { name: 'first_name', type: 'string' },
+          { name: 'last_name', type: 'string' },
+          { name: 'gender', type: 'string' },
+          { name: 'notes', type: 'string' },
+        ],
+      },
+    },
+    position: [-1100, 200],
+  },
+  output: [{ action: 'slots', phone: '966500000000', type: 'remote', from: 'tomorrow', to: '', hint: '', timezone: '', start_iso: '', first_name: '', last_name: '', gender: '', notes: '' }],
+});
+
+const loadHistory = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Load History',
+    parameters: {
+      operation: 'get',
+      dataTableId: HIST_TABLE,
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'phone', condition: 'eq', keyValue: expr("{{ $('When Executed by Parent').first().json.phone }}") }] },
+      returnAll: false,
+      limit: 1,
+    },
+    alwaysOutputData: true,
+    position: [-880, 200],
+  },
+  output: [{ phone: '966500000000', history: '[]' }],
+});
+
+const prepare = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Prepare',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const inp = $('When Executed by Parent').first().json || {};
+const histRow = $('Load History').first().json || {};
+const S = (v) => (v == null ? '' : String(v)).trim();
+const action = S(inp.action).toLowerCase();
+const phone = S(inp.phone).replace(/\\D/g, '');
+const typeRaw = S(inp.type).toLowerCase();
+const type = (/remote|video|online|بعد|بُعد|فيديو|اونلاين|أونلاين|انترنت|إنترنت/.test(typeRaw)) ? 'remote' : 'clinic';
+const EVENT = { clinic: 3916118, remote: 3916404 };
+const NOW = new Date();
+
+// ---------- time-zone helpers (deterministic; Intl only) ----------
+function validTz(tz) { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch (e) { return false; } }
+function tzOffsetMinutes(tz, date) {
+  const dtf = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const p = {};
+  for (const x of dtf.formatToParts(date)) { if (x.type !== 'literal') p[x.type] = parseInt(x.value, 10); }
+  const asUTC = Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
+  return Math.round((asUTC - date.getTime()) / 60000);
+}
+function localYmd(tz, date) {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date)) { if (x.type !== 'literal') p[x.type] = x.value; }
+  return p.year + '-' + p.month + '-' + p.day;
+}
+function addDays(ymd, n) { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d) + n * 86400000).toISOString().slice(0, 10); }
+function weekdayIndex(ymd) { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); }
+function normDigits(s) { return s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))); }
+function normAr(s) { return normDigits(s).replace(/[\\u064B-\\u0652\\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLowerCase(); }
+
+const PREFIX = { '962': 'Asia/Amman', '966': 'Asia/Riyadh', '971': 'Asia/Dubai', '965': 'Asia/Kuwait', '974': 'Asia/Qatar', '973': 'Asia/Bahrain', '968': 'Asia/Muscat', '967': 'Asia/Aden', '20': 'Africa/Cairo', '964': 'Asia/Baghdad', '963': 'Asia/Damascus', '961': 'Asia/Beirut', '970': 'Asia/Hebron', '972': 'Asia/Jerusalem', '90': 'Europe/Istanbul', '98': 'Asia/Tehran', '49': 'Europe/Berlin', '31': 'Europe/Amsterdam', '44': 'Europe/London', '33': 'Europe/Paris', '32': 'Europe/Brussels', '34': 'Europe/Madrid', '39': 'Europe/Rome', '46': 'Europe/Stockholm', '47': 'Europe/Oslo', '45': 'Europe/Copenhagen', '48': 'Europe/Warsaw', '43': 'Europe/Vienna', '41': 'Europe/Zurich', '30': 'Europe/Athens', '40': 'Europe/Bucharest', '353': 'Europe/Dublin', '351': 'Europe/Lisbon', '358': 'Europe/Helsinki', '212': 'Africa/Casablanca', '213': 'Africa/Algiers', '216': 'Africa/Tunis', '218': 'Africa/Tripoli', '249': 'Africa/Khartoum', '252': 'Africa/Mogadishu', '92': 'Asia/Karachi', '91': 'Asia/Kolkata', '880': 'Asia/Dhaka', '94': 'Asia/Colombo', '60': 'Asia/Kuala_Lumpur', '65': 'Asia/Singapore', '62': 'Asia/Jakarta', '63': 'Asia/Manila', '66': 'Asia/Bangkok', '84': 'Asia/Ho_Chi_Minh', '81': 'Asia/Tokyo', '82': 'Asia/Seoul', '86': 'Asia/Shanghai', '27': 'Africa/Johannesburg', '254': 'Africa/Nairobi', '251': 'Africa/Addis_Ababa', '234': 'Africa/Lagos', '233': 'Africa/Accra', '55': 'America/Sao_Paulo', '52': 'America/Mexico_City', '54': 'America/Argentina/Buenos_Aires', '57': 'America/Bogota', '56': 'America/Santiago', '51': 'America/Lima', '64': 'Pacific/Auckland' };
+const MULTI = { '1': ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'America/Toronto', 'America/Vancouver', 'America/Halifax', 'America/St_Johns'], '7': ['Europe/Moscow', 'Europe/Kaliningrad', 'Europe/Samara', 'Asia/Yekaterinburg', 'Asia/Omsk', 'Asia/Novosibirsk', 'Asia/Krasnoyarsk', 'Asia/Irkutsk', 'Asia/Yakutsk', 'Asia/Vladivostok', 'Asia/Almaty'], '61': ['Australia/Sydney', 'Australia/Melbourne', 'Australia/Brisbane', 'Australia/Adelaide', 'Australia/Darwin', 'Australia/Perth', 'Australia/Hobart'] };
+const PLACES = [
+  [/السعوديه|السعودية|الرياض|جده|جدة|مكه|مكة|المدينه|المدينة|الدمام|الخبر|الطائف|saudi|riyadh|jeddah|mecca|makkah|dammam|ksa/, 'Asia/Riyadh'],
+  [/الامارات|الإمارات|دبي|ابوظبي|ابو ظبي|أبوظبي|الشارقه|الشارقة|العين|uae|emirates|dubai|abu dhabi|sharjah/, 'Asia/Dubai'],
+  [/الكويت|kuwait/, 'Asia/Kuwait'], [/قطر|الدوحه|الدوحة|qatar|doha/, 'Asia/Qatar'], [/البحرين|المنامه|المنامة|bahrain|manama/, 'Asia/Bahrain'],
+  [/سلطنه عمان|سلطنة عمان|مسقط|عُمان|oman|muscat/, 'Asia/Muscat'], [/اليمن|صنعاء|عدن|yemen|sanaa|aden/, 'Asia/Aden'],
+  [/الاردن|الأردن|عمان|عمّان|الزرقاء|اربد|إربد|العقبه|العقبة|السلط|مادبا|jordan|amman|zarqa|irbid|aqaba/, 'Asia/Amman'],
+  [/مصر|القاهره|القاهرة|الاسكندريه|الإسكندرية|الجيزه|الجيزة|egypt|cairo|alexandria|giza/, 'Africa/Cairo'],
+  [/العراق|بغداد|البصره|البصرة|اربيل|أربيل|الموصل|iraq|baghdad|basra|erbil|mosul/, 'Asia/Baghdad'],
+  [/سوريا|سورية|دمشق|حلب|حمص|اللاذقيه|اللاذقية|syria|damascus|aleppo|homs|latakia/, 'Asia/Damascus'],
+  [/لبنان|بيروت|طرابلس لبنان|صيدا|lebanon|beirut|saida|sidon/, 'Asia/Beirut'],
+  [/فلسطين|غزه|غزة|رام الله|الخليل|نابلس|القدس|palestine|gaza|ramallah|hebron|nablus|jerusalem/, 'Asia/Hebron'],
+  [/تركيا|اسطنبول|إسطنبول|انقره|أنقرة|انطاليا|أنطاليا|turkey|türkiye|istanbul|ankara|antalya/, 'Europe/Istanbul'],
+  [/ايران|إيران|طهران|iran|tehran/, 'Asia/Tehran'],
+  [/المانيا|ألمانيا|برلين|ميونخ|فرانكفورت|هامبورغ|كولن|germany|berlin|munich|frankfurt|hamburg|cologne|koln/, 'Europe/Berlin'],
+  [/هولندا|امستردام|أمستردام|روتردام|netherlands|holland|amsterdam|rotterdam|utrecht|almere/, 'Europe/Amsterdam'],
+  [/بريطانيا|انجلترا|إنجلترا|لندن|مانشستر|uk|britain|england|london|manchester|birmingham|scotland|ireland|دبلن|dublin/, 'Europe/London'],
+  [/فرنسا|باريس|france|paris|marseille|lyon|بلجيكا|بروكسل|belgium|brussels/, 'Europe/Paris'],
+  [/اسبانيا|إسبانيا|مدريد|برشلونه|برشلونة|spain|madrid|barcelona|ايطاليا|إيطاليا|روما|ميلانو|italy|rome|milan/, 'Europe/Madrid'],
+  [/السويد|ستوكهولم|sweden|stockholm|النرويج|اوسلو|أوسلو|norway|oslo|الدنمارك|كوبنهاغن|denmark|copenhagen|النمسا|فيينا|austria|vienna|سويسرا|زيورخ|switzerland|zurich|بولندا|وارسو|poland|warsaw/, 'Europe/Berlin'],
+  [/اليونان|اثينا|أثينا|greece|athens|رومانيا|romania|فنلندا|finland|اوكرانيا|أوكرانيا|كييف|ukraine|kyiv|kiev/, 'Europe/Athens'],
+  [/روسيا|موسكو|russia|moscow/, 'Europe/Moscow'],
+  [/المغرب|الرباط|الدار البيضاء|كازابلانكا|مراكش|morocco|rabat|casablanca|marrakesh/, 'Africa/Casablanca'],
+  [/الجزائر|algeria|algiers|تونس|tunisia|tunis/, 'Africa/Tunis'], [/ليبيا|طرابلس|بنغازي|libya|tripoli|benghazi/, 'Africa/Tripoli'],
+  [/السودان|الخرطوم|sudan|khartoum|اثيوبيا|إثيوبيا|اديس|أديس|ethiopia|addis|كينيا|نيروبي|kenya|nairobi|الصومال|somalia/, 'Africa/Nairobi'],
+  [/باكستان|كراتشي|لاهور|اسلام اباد|إسلام أباد|pakistan|karachi|lahore|islamabad/, 'Asia/Karachi'],
+  [/الهند|دلهي|مومباي|india|delhi|mumbai|bangalore/, 'Asia/Kolkata'], [/بنغلادش|دكا|bangladesh|dhaka/, 'Asia/Dhaka'],
+  [/ماليزيا|كوالالمبور|malaysia|kuala lumpur|سنغافوره|سنغافورة|singapore|الفلبين|مانيلا|philippines|manila|الصين|بكين|شنغهاي|china|beijing|shanghai|hong kong|هونغ كونغ/, 'Asia/Singapore'],
+  [/اندونيسيا|إندونيسيا|جاكرتا|indonesia|jakarta|تايلند|تايلاند|بانكوك|thailand|bangkok|فيتنام|vietnam/, 'Asia/Bangkok'],
+  [/اليابان|طوكيو|japan|tokyo|كوريا|سيول|korea|seoul/, 'Asia/Tokyo'],
+  [/استراليا|أستراليا|سيدني|ملبورن|australia|sydney|melbourne|canberra/, 'Australia/Sydney'], [/بيرث|perth/, 'Australia/Perth'], [/بريزبن|brisbane/, 'Australia/Brisbane'],
+  [/نيوزيلندا|اوكلاند|أوكلاند|new zealand|auckland/, 'Pacific/Auckland'],
+  [/نيويورك|نيوجيرسي|واشنطن|بوسطن|فلوريدا|ميامي|اتلانتا|أتلانتا|new york|new jersey|washington|boston|florida|miami|atlanta|eastern time|est\\b|edt\\b|تورونتو|مونتريال|toronto|montreal|كندا|canada/, 'America/New_York'],
+  [/شيكاغو|تكساس|هيوستن|دالاس|مينيسوتا|chicago|texas|houston|dallas|minnesota|central time|cst\\b|cdt\\b/, 'America/Chicago'],
+  [/دنفر|كولورادو|اريزونا|أريزونا|فينكس|denver|colorado|arizona|phoenix|utah|mountain time|mst\\b|mdt\\b/, 'America/Denver'],
+  [/كاليفورنيا|لوس انجلوس|لوس أنجلوس|سان فرانسيسكو|سياتل|فانكوفر|california|los angeles|san francisco|seattle|vancouver|pacific time|pst\\b|pdt\\b/, 'America/Los_Angeles'],
+  [/امريكا|أمريكا|الولايات المتحده|الولايات المتحدة|usa|america|united states/, 'America/New_York'],
+  [/البرازيل|ساو باولو|brazil|sao paulo|الارجنتين|الأرجنتين|argentina|buenos aires/, 'America/Sao_Paulo'],
+  [/المكسيك|mexico|كولومبيا|بوغوتا|colombia|bogota|بيرو|peru|lima/, 'America/Mexico_City'],
+];
+const TZ_AR = { 'Asia/Amman': 'توقيت الأردن', 'Asia/Riyadh': 'توقيت السعودية', 'Asia/Dubai': 'توقيت الإمارات', 'Asia/Kuwait': 'توقيت الكويت', 'Asia/Qatar': 'توقيت قطر', 'Asia/Bahrain': 'توقيت البحرين', 'Asia/Muscat': 'توقيت عُمان', 'Asia/Aden': 'توقيت اليمن', 'Africa/Cairo': 'توقيت القاهرة', 'Asia/Baghdad': 'توقيت بغداد', 'Asia/Damascus': 'توقيت دمشق', 'Asia/Beirut': 'توقيت بيروت', 'Asia/Hebron': 'توقيت فلسطين', 'Asia/Jerusalem': 'توقيت القدس', 'Europe/Istanbul': 'توقيت تركيا', 'Asia/Tehran': 'توقيت إيران', 'Europe/Berlin': 'توقيت ألمانيا', 'Europe/Amsterdam': 'توقيت هولندا', 'Europe/London': 'توقيت لندن', 'Europe/Paris': 'توقيت باريس', 'Europe/Madrid': 'توقيت مدريد', 'Europe/Athens': 'توقيت أثينا', 'Europe/Moscow': 'توقيت موسكو', 'Africa/Casablanca': 'توقيت المغرب', 'Africa/Tunis': 'توقيت تونس', 'Africa/Tripoli': 'توقيت ليبيا', 'Africa/Nairobi': 'توقيت شرق أفريقيا', 'Asia/Karachi': 'توقيت باكستان', 'Asia/Kolkata': 'توقيت الهند', 'Asia/Dhaka': 'توقيت بنغلادش', 'Asia/Singapore': 'توقيت سنغافورة', 'Asia/Kuala_Lumpur': 'توقيت ماليزيا', 'Asia/Jakarta': 'توقيت جاكرتا', 'Asia/Bangkok': 'توقيت بانكوك', 'Asia/Tokyo': 'توقيت اليابان', 'Asia/Seoul': 'توقيت كوريا', 'Asia/Shanghai': 'توقيت الصين', 'Australia/Sydney': 'توقيت سيدني', 'Australia/Perth': 'توقيت بيرث', 'Australia/Brisbane': 'توقيت بريزبن', 'Pacific/Auckland': 'توقيت نيوزيلندا', 'America/New_York': 'توقيت نيويورك (شرق أمريكا)', 'America/Chicago': 'توقيت شيكاغو (وسط أمريكا)', 'America/Denver': 'توقيت دنفر (جبال أمريكا)', 'America/Los_Angeles': 'توقيت لوس أنجلوس (غرب أمريكا)', 'America/Toronto': 'توقيت تورونتو', 'America/Sao_Paulo': 'توقيت البرازيل', 'America/Mexico_City': 'توقيت المكسيك' };
+const REP_BY_OFFSET = { '-600': 'Pacific/Honolulu', '-540': 'America/Anchorage', '-480': 'America/Los_Angeles', '-420': 'America/Denver', '-360': 'America/Chicago', '-300': 'America/New_York', '-240': 'America/Halifax', '-210': 'America/St_Johns', '-180': 'America/Sao_Paulo', '0': 'Europe/London', '60': 'Europe/Berlin', '120': 'Africa/Cairo', '180': 'Asia/Riyadh', '210': 'Asia/Tehran', '240': 'Asia/Dubai', '270': 'Asia/Kabul', '300': 'Asia/Karachi', '330': 'Asia/Kolkata', '345': 'Asia/Kathmandu', '360': 'Asia/Dhaka', '420': 'Asia/Bangkok', '480': 'Asia/Singapore', '540': 'Asia/Tokyo', '570': 'Australia/Adelaide', '600': 'Australia/Sydney', '660': 'Pacific/Noumea', '720': 'Pacific/Auckland', '780': 'Pacific/Auckland' };
+
+function prefixZone(ph) {
+  for (const len of [3, 2, 1]) { const p = ph.slice(0, len); if (PREFIX[p]) return { zone: PREFIX[p], multi: null, prefix: p }; if (MULTI[p]) return { zone: null, multi: MULTI[p], prefix: p }; }
+  return { zone: null, multi: null, prefix: '' };
+}
+function zoneName(tz) { if (TZ_AR[tz]) return TZ_AR[tz]; try { const parts = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, timeZoneName: 'long' }).formatToParts(NOW); const n = parts.find((x) => x.type === 'timeZoneName'); return n ? n.value : tz; } catch (e) { return tz; } }
+function zoneForOffset(off, candidates) {
+  const list = (candidates || []).filter(validTz);
+  for (const z of list) { if (tzOffsetMinutes(z, NOW) === off) return z; }
+  if (REP_BY_OFFSET[String(off)]) return REP_BY_OFFSET[String(off)];
+  let best = null, bestD = 1e9;
+  for (const [k, z] of Object.entries(REP_BY_OFFSET)) { const d = Math.abs(Number(k) - off); if (d < bestD) { bestD = d; best = z; } }
+  return best;
+}
+function parseOffset(h) {
+  const m = normDigits(h).match(/(?:gmt|utc|غرينتش|جرينتش|غرينيتش)\\s*([+\\-−])\\s*(\\d{1,2})(?:[:.]?(\\d{2}))?/i);
+  if (!m) return null;
+  const sign = m[1] === '+' ? 1 : -1; const hh = Number(m[2]); const mm = m[3] ? Number(m[3]) : 0;
+  if (hh > 14) return null; return sign * (hh * 60 + mm);
+}
+function parseClock(h) {
+  const s = normAr(h);
+  const m = s.match(/(\\d{1,2})(?:[:.](\\d{2}))?/);
+  if (!m) return null;
+  let hour = Number(m[1]); let min = m[2] != null ? Number(m[2]) : 0;
+  if (/ونص|و نص|ونصف|و نصف|half/.test(s)) min = 30;
+  else if (/الا ربع|إلا ربع|quarter to/.test(s)) { min = 45; hour -= 1; }
+  else if (/وربع|و ربع|quarter past/.test(s)) min = 15;
+  else if (/الا ثلث|إلا ثلث/.test(s)) { min = 40; hour -= 1; }
+  else if (/وثلث|و ثلث/.test(s)) min = 20;
+  if (hour < 0) hour += 12;
+  if (hour > 23 || min > 59) return null;
+  const pm = /\\bpm\\b|مساء|عصر|العصر|ظهر|الظهر|ليل|الليل|المغرب|العشاء|بعد الظهر/.test(s);
+  const am = /\\bam\\b|صباح|الصبح|الفجر|بكير/.test(s) || /(^|\\s)ص(\\s|$)/.test(s);
+  if (hour <= 12) {
+    if (pm && hour < 12) return { cands: [hour * 60 + 720 + min] };
+    if (am) return { cands: [(hour % 12) * 60 + min] };
+    if (/(^|\\s)م(\\s|$)/.test(s) && hour < 12) return { cands: [hour * 60 + 720 + min] };
+    return { cands: [hour * 60 + min, ((hour % 12) + 12) * 60 + min] };
+  }
+  return { cands: [hour * 60 + min] };
+}
+function roundQuarter(off) { return Math.round(off / 15) * 15; }
+function normOff(off) { while (off <= -720) off += 1440; while (off > 840) off -= 1440; return off; }
+
+// stored zone from the chat_history blob (a meta entry written by an earlier slots call)
+let history = [];
+try { history = JSON.parse(histRow.history || '[]'); } catch (e) { history = []; }
+if (!Array.isArray(history)) history = [];
+let stored = null;
+for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:timezone') { try { stored = JSON.parse(m.text); } catch (e) { stored = null; } } }
+
+function resolveZone() {
+  const pz = prefixZone(phone);
+  const explicit = S(inp.timezone);
+  const hint = S(inp.hint);
+  const hintN = normAr(hint);
+  if (hint) {
+    if (/نفس|مثل|زي|كما|same|like/.test(hintN) && /الاردن|عمان|jordan|amman|العياده|العيادة|clinic|الدكتور/.test(hintN)) return { zone: 'Asia/Amman', basis: 'same_as_amman' };
+    for (const [re, z] of PLACES) { if (re.test(hintN) || re.test(hint.toLowerCase())) return { zone: z, basis: 'place' }; }
+    const off = parseOffset(hint);
+    if (off != null) return { zone: zoneForOffset(roundQuarter(off), pz.multi || (pz.zone ? [pz.zone] : [])), basis: 'offset' };
+    const clk = parseClock(hint);
+    if (clk) {
+      const utcMin = NOW.getUTCHours() * 60 + NOW.getUTCMinutes();
+      const ref = pz.zone ? tzOffsetMinutes(pz.zone, NOW) : 180;
+      let best = null, bestD = 1e9;
+      for (const c of clk.cands) { const off2 = roundQuarter(normOff(c - utcMin)); const d = Math.abs(off2 - ref); if (d < bestD) { bestD = d; best = off2; } }
+      return { zone: zoneForOffset(best, pz.multi || (pz.zone ? [pz.zone] : [])), basis: 'clock' };
+    }
+    if (validTz(hint)) return { zone: hint, basis: 'iana' };
+  }
+  if (explicit && validTz(explicit)) return { zone: explicit, basis: 'model' };
+  if (stored && stored.timezone && validTz(stored.timezone)) return { zone: stored.timezone, basis: stored.basis || 'stored' };
+  if (pz.zone) return { zone: pz.zone, basis: 'prefix' };
+  return { zone: null, basis: 'unknown', candidates: pz.multi || [] };
+}
+
+const out = { action, phone, type, event_type_id: EVENT[type], route: 'return', result: null, history_out: '' };
+if (!phone) { out.result = { ok: false, error: 'missing_phone' }; return [{ json: out }]; }
+
+const QUESTION_AR = 'حتى أعرض لك الأوقات بتوقيتك المحلي، كم الساعة عندك الآن تقريبًا؟ (أو اذكر بلدك أو مدينتك إن أحببت)';
+let tz = 'Asia/Amman', basis = 'clinic';
+if (type === 'remote') {
+  const r = resolveZone();
+  if (!r.zone) {
+    out.result = { ok: false, needs_hint: true, question_ar: QUESTION_AR, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء clinic_slots مع إجابته في hint.' };
+    return [{ json: out }];
+  }
+  tz = r.zone; basis = r.basis;
+}
+out.timezone = tz; out.timezone_basis = basis; out.timezone_note_ar = type === 'remote' ? ('الأوقات ب' + zoneName(tz) + (basis === 'prefix' ? ' (حسب رمز الدولة في رقمك؛ إن كنت في مكان آخر فأخبرني)' : '')) : ('الأوقات ب' + zoneName('Asia/Amman') + ' (موعد في العيادة)');
+
+// persist a newly learned zone as a meta entry in the blob (kept by the logger when it trims)
+if (type === 'remote' && (!stored || stored.timezone !== tz) && basis !== 'model') {
+  const rest = history.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:timezone'));
+  rest.push({ wamid: 'meta:timezone', role: 'meta', text: JSON.stringify({ timezone: tz, basis, at: NOW.toISOString() }), ts: NOW.toISOString() });
+  out.history_out = JSON.stringify(rest);
+}
+
+function resolveDate(v, dflt) {
+  const s = normAr(S(v));
+  const today = localYmd(tz, NOW);
+  if (!s) return dflt;
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
+  if (/today|اليوم|النهارده|هلا|هلأ/.test(s)) return today;
+  if (/tomorrow|غد|بكره|بكرا|بكرة/.test(s)) return addDays(today, 1);
+  if (/next_week|next week|الاسبوع القادم|الاسبوع الجاي|الاسبوع المقبل|الاسبوع اللي بعده/.test(s)) { const wd = weekdayIndex(today); const daysToSat = (6 - wd + 7) % 7 || 7; return addDays(today, daysToSat); }
+  if (/this_week|this week|الاسبوع|هذا الاسبوع/.test(s)) return today;
+  const dm = s.match(/(\\d{1,2})\\s*[\\/\\-\\.]\\s*(\\d{1,2})/);
+  if (dm) { const y = today.slice(0, 4); const cand = y + '-' + String(dm[2]).padStart(2, '0') + '-' + String(dm[1]).padStart(2, '0'); return cand >= today ? cand : (String(Number(y) + 1) + cand.slice(4)); }
+  return dflt;
+}
+
+if (action === 'slots') {
+  const today = localYmd(tz, NOW);
+  let from = resolveDate(inp.from, today);
+  if (from < today) from = today;
+  let to = resolveDate(inp.to, addDays(from, 6));
+  if (to < from) to = addDays(from, 6);
+  if (addDays(from, 13) < to) to = addDays(from, 13);
+  out.route = 'slots'; out.start_date = from; out.end_date = to; out.today_local = today;
+  return [{ json: out }];
+}
+if (action === 'bookings') {
+  out.route = 'bookings'; out.attendee_email = phone + '@sms.cal.com'; out.after = new Date(NOW.getTime() - 60 * 60000).toISOString();
+  return [{ json: out }];
+}
+if (action === 'book') {
+  const startIso = S(inp.start_iso);
+  const d = new Date(startIso);
+  if (!startIso || isNaN(d.getTime())) { out.result = { ok: false, error: 'invalid_start_iso', error_ar: 'قيمة الموعد غير صالحة؛ استدعِ clinic_slots لليوم المطلوب وخذ قيمة s للموعد المطابق.' }; return [{ json: out }]; }
+  if (d.getTime() < NOW.getTime() + 45 * 60000) { out.result = { ok: false, error: 'too_soon', error_ar: 'هذا الموعد قريب جدًا أو مضى؛ اعرض موعدًا آخر من clinic_slots.' }; return [{ json: out }]; }
+  const first = S(inp.first_name), last = S(inp.last_name);
+  if (!first || !last) { out.result = { ok: false, error: 'missing_name', error_ar: 'اطلب من المريض اسمه الأول واسم عائلته قبل الحجز.' }; return [{ json: out }]; }
+  const g = normAr(S(inp.gender));
+  const gender = /انثي|انثى|أنثى|female|f$|^f\\b|مرا|سيده|سيدة|بنت|woman|girl/.test(g) ? 'أنثى' : 'ذكر';
+  if (!g) { out.result = { ok: false, error: 'missing_gender', error_ar: 'اسأل المريض عن جنسه (ذكر أم أنثى) قبل الحجز؛ يلزم لصياغة رسائل التأكيد.' }; return [{ json: out }]; }
+  out.route = 'book';
+  out.book_body = {
+    eventTypeId: EVENT[type],
+    start: d.toISOString(),
+    attendee: { name: first + ' ' + last, phoneNumber: '+' + phone, timeZone: tz, language: 'ar' },
+    bookingFieldsResponses: { attendeePhoneNumber: '+' + phone, gender: gender, notes: S(inp.notes) || '' },
+    metadata: { source: 'whatsapp' },
+  };
+  out.booking_display_ar = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(d);
+  return [{ json: out }];
+}
+out.result = { ok: false, error: 'unknown_action', detail: action };
+return [{ json: out }];`,
+    },
+    position: [-660, 200],
+  },
+  output: [{ action: 'slots', phone: '966500000000', type: 'remote', event_type_id: 3916404, route: 'slots', result: null, history_out: '', timezone: 'Asia/Riyadh', timezone_basis: 'prefix', timezone_note_ar: 'الأوقات بتوقيت السعودية', start_date: '2026-11-17', end_date: '2026-11-23', today_local: '2026-11-16' }],
+});
+
+const routeSwitch = switchCase({
+  version: 3.4,
+  config: {
+    name: 'Route',
+    parameters: {
+      rules: {
+        values: [
+          { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r0', leftValue: expr('{{ $json.route }}'), rightValue: 'return', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'return' },
+          { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r1', leftValue: expr('{{ $json.route }}'), rightValue: 'slots', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'slots' },
+          { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r2', leftValue: expr('{{ $json.route }}'), rightValue: 'book', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'book' },
+          { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 3 }, conditions: [{ id: 'r3', leftValue: expr('{{ $json.route }}'), rightValue: 'bookings', operator: { type: 'string', operation: 'equals' } }], combinator: 'and' }, renameOutput: true, outputKey: 'bookings' },
+        ],
+      },
+      looseTypeValidation: true,
+      options: {},
+    },
+    position: [-440, 200],
+  },
+});
+
+const returnResult = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Return Result',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `return [{ json: $('Prepare').first().json.result || { ok: false, error: 'empty' } }];` },
+    position: [-200, -60],
+  },
+  output: [{ ok: false, needs_hint: true, question_ar: 'حتى أعرض لك الأوقات بتوقيتك المحلي، كم الساعة عندك الآن تقريبًا؟' }],
+});
+
+const saveTimezone = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Timezone Row',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const p = $('Prepare').first().json;
+return [{ json: { phone: p.phone, history: p.history_out || '', write: p.history_out ? 'yes' : 'no' } }];` },
+    position: [-200, 120],
+  },
+  output: [{ phone: '966500000000', history: '[]', write: 'yes' }],
+});
+
+const writeTimezone = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save Timezone',
+    parameters: {
+      operation: 'upsert',
+      dataTableId: HIST_TABLE,
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'phone', condition: 'eq', keyValue: expr('{{ $json.phone }}') }] },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: { phone: expr('{{ $json.phone }}'), history: expr('{{ $json.history }}') },
+        matchingColumns: ['phone'],
+        schema: [
+          { id: 'phone', displayName: 'phone', required: false, defaultMatch: false, display: true, type: 'string', readOnly: false, removed: false },
+          { id: 'history', displayName: 'history', required: false, defaultMatch: false, display: true, type: 'string', readOnly: false, removed: false },
+        ],
+        attemptToConvertTypes: false,
+        convertFieldsToString: false,
+      },
+      options: {},
+    },
+    alwaysOutputData: true,
+    position: [20, 120],
+  },
+  output: [{ phone: '966500000000', history: '[]' }],
+});
+
+const skipTimezone = node({
+  type: 'n8n-nodes-base.noOp',
+  version: 1,
+  config: { name: 'Keep History', parameters: {}, position: [20, 260] },
+  output: [{ phone: '966500000000', write: 'no' }],
+});
+
+const writeNeeded = node({
+  type: 'n8n-nodes-base.if',
+  version: 2.2,
+  config: {
+    name: 'New Timezone?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 },
+        conditions: [{ id: 'w1', leftValue: expr('{{ $json.write }}'), rightValue: 'yes', operator: { type: 'string', operation: 'equals' } }],
+        combinator: 'and',
+      },
+      options: {},
+    },
+    position: [-90, 180],
+  },
+  output: [{ phone: '966500000000', history: '[]', write: 'yes' }],
+});
+
+const getSlots = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.3,
+  config: {
+    name: 'Get Slots',
+    parameters: {
+      method: 'GET',
+      url: 'https://api.cal.com/v2/slots',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendQuery: true,
+      specifyQuery: 'keypair',
+      queryParameters: {
+        parameters: [
+          { name: 'eventTypeId', value: expr("{{ $('Prepare').first().json.event_type_id }}") },
+          { name: 'start', value: expr("{{ $('Prepare').first().json.start_date }}") },
+          { name: 'end', value: expr("{{ $('Prepare').first().json.end_date }}") },
+          { name: 'timeZone', value: expr("{{ $('Prepare').first().json.timezone }}") },
+        ],
+      },
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'cal-api-version', value: CAL_SLOTS_VERSION }] },
+      options: { response: { response: { neverError: true, responseFormat: 'json' } } },
+    },
+    credentials: { httpBearerAuth: CAL_CRED },
+    position: [240, 180],
+  },
+  output: [{ status: 'success', data: { '2026-11-17': [{ start: '2026-11-17T10:00:00.000+03:00' }] } }],
+});
+
+const formatSlots = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Format Slots',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const p = $('Prepare').first().json;
+const res = $input.first().json || {};
+if (res.status !== 'success' || !res.data || typeof res.data !== 'object') {
+  return [{ json: { ok: false, error: 'calendar_unavailable', error_ar: 'تعذّر قراءة تقويم العيادة الآن؛ اعتذر للمريض واقترح المحاولة بعد قليل أو الحجز من https://abuobaydatajjarrah.com/bookings/', detail: (res.error && res.error.message) || res.message || null } }];
+}
+const tz = p.timezone;
+const dayFmt = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' });
+const timeFmt = new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true });
+function addDays(ymd, n) { const [y, m, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d) + n * 86400000).toISOString().slice(0, 10); }
+const days = [];
+const noSlots = [];
+for (let d = p.start_date; d <= p.end_date; d = addDays(d, 1)) {
+  const arr = Array.isArray(res.data[d]) ? res.data[d] : [];
+  if (!arr.length) { noSlots.push(d); continue; }
+  const first = new Date(arr[0].start);
+  days.push({ date: d, label_ar: dayFmt.format(first), slots: arr.map((s) => ({ s: new Date(s.start).toISOString(), t: timeFmt.format(new Date(s.start)) })) });
+}
+const noSlotsAr = noSlots.map((d) => { const [y, m, dd] = d.split('-').map(Number); return new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(Date.UTC(y, m - 1, dd))); });
+return [{ json: {
+  ok: true,
+  type: p.type,
+  timezone: tz,
+  timezone_note_ar: p.timezone_note_ar,
+  range: { from: p.start_date, to: p.end_date, today: p.today_local },
+  days,
+  days_without_slots_ar: noSlotsAr,
+  rules_ar: 'اعرض للمريض الأيام مع بضعة أوقات لكل يوم (t) كما هي، لا تكتب أوقاتًا من عندك. عند الحجز استخدم قيمة s للموعد الذي اختاره دون تعديل. الأيام الواردة في days_without_slots_ar لا مواعيد فيها (مغلقة أو ممتلئة).',
+} }];`,
+    },
+    position: [460, 180],
+  },
+  output: [{ ok: true, type: 'remote', timezone: 'Asia/Riyadh', timezone_note_ar: 'الأوقات بتوقيت السعودية', range: { from: '2026-11-17', to: '2026-11-23', today: '2026-11-16' }, days: [{ date: '2026-11-17', label_ar: 'الثلاثاء ١٧ نوفمبر', slots: [{ s: '2026-11-17T07:00:00.000Z', t: '١٠:٠٠ ص' }] }], days_without_slots_ar: ['الجمعة ٢٠ نوفمبر'] }],
+});
+
+const signToken = node({
+  type: 'n8n-nodes-base.jwt',
+  version: 1,
+  config: {
+    name: 'Sign Phone Token',
+    parameters: {
+      operation: 'sign',
+      useJson: true,
+      claimsJson: expr('{{ JSON.stringify({ phone: $json.phone, iat: Date.now() }) }}'),
+      options: {},
+    },
+    credentials: { jwtAuth: newCredential('Dads Clinic-JWT Tokens for Verifying Phone Numbers') },
+    position: [-200, 420],
+  },
+  output: [{ token: 'eyJ…' }],
+});
+
+const assembleBody = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assemble Booking Body',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const p = $('Prepare').first().json;
+const token = ($input.first().json || {}).token || '';
+const body = JSON.parse(JSON.stringify(p.book_body));
+body.bookingFieldsResponses.verificationToken = token;
+return [{ json: { body } }];`,
+    },
+    position: [20, 420],
+  },
+  output: [{ body: { eventTypeId: 3916404, start: '2026-11-17T07:00:00.000Z' } }],
+});
+
+const createBooking = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.3,
+  config: {
+    name: 'Create Booking',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.cal.com/v2/bookings',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'cal-api-version', value: CAL_BOOKINGS_VERSION }, { name: 'Content-Type', value: 'application/json' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.body) }}'),
+      options: { response: { response: { neverError: true, responseFormat: 'json' } } },
+    },
+    credentials: { httpBearerAuth: CAL_CRED },
+    position: [240, 420],
+  },
+  output: [{ status: 'success', data: { uid: 'abc', status: 'pending', start: '2026-11-17T07:00:00.000Z' } }],
+});
+
+const formatBooking = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Format Booking',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const p = $('Prepare').first().json;
+const res = $input.first().json || {};
+if (res.status === 'success' && res.data && res.data.uid) {
+  return [{ json: { ok: true, uid: res.data.uid, status: res.data.status, type: p.type, when_ar: p.booking_display_ar, timezone_note_ar: p.timezone_note_ar, next_ar: 'أخبر المريض أن الحجز تم وأن رسالة التأكيد ستصله على واتساب خلال لحظات، وأن تغيير الموعد أو إلغاءه يكون من https://abuobaydatajjarrah.com/bookings/' } }];
+}
+const msg = (res.error && (res.error.message || res.error.code)) || res.message || JSON.stringify(res).slice(0, 300);
+const unavailable = /not available|already has booking|no_available|slot|unavailable|busy/i.test(String(msg));
+return [{ json: { ok: false, error: unavailable ? 'slot_unavailable' : 'booking_failed', error_ar: unavailable ? 'هذا الموعد لم يعد متاحًا؛ استدعِ clinic_slots واعرض موعدًا آخر.' : 'تعذّر إتمام الحجز الآن؛ اعتذر واقترح الحجز من https://abuobaydatajjarrah.com/bookings/ أو الاتصال بالعيادة على 0798872899.', detail: msg } }];`,
+    },
+    position: [460, 420],
+  },
+  output: [{ ok: true, uid: 'abc', status: 'pending', type: 'remote', when_ar: 'الثلاثاء ١٧ نوفمبر، ١٠:٠٠ ص' }],
+});
+
+const getBookings = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.3,
+  config: {
+    name: 'Get Bookings',
+    parameters: {
+      method: 'GET',
+      url: 'https://api.cal.com/v2/bookings',
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendQuery: true,
+      specifyQuery: 'keypair',
+      queryParameters: {
+        parameters: [
+          { name: 'attendeeEmail', value: expr("{{ $('Prepare').first().json.attendee_email }}") },
+          { name: 'status', value: 'upcoming' },
+          { name: 'take', value: '10' },
+        ],
+      },
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'cal-api-version', value: CAL_BOOKINGS_VERSION }] },
+      options: { response: { response: { neverError: true, responseFormat: 'json' } } },
+    },
+    credentials: { httpBearerAuth: CAL_CRED },
+    position: [-200, 660],
+  },
+  output: [{ status: 'success', data: [{ uid: 'abc', status: 'accepted', start: '2026-11-17T07:00:00.000Z', eventType: { slug: 'clinic' }, attendees: [{ timeZone: 'Asia/Amman' }] }] }],
+});
+
+const formatBookings = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Format Bookings',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const p = $('Prepare').first().json;
+const res = $input.first().json || {};
+if (res.status !== 'success' || !Array.isArray(res.data)) {
+  return [{ json: { ok: false, error: 'bookings_unavailable', error_ar: 'تعذّر قراءة المواعيد الآن؛ وجّه المريض إلى https://abuobaydatajjarrah.com/bookings/', detail: (res.error && res.error.message) || null } }];
+}
+const now = Date.now();
+const list = res.data.filter((b) => b && b.start && ['accepted', 'pending'].includes(String(b.status).toLowerCase()) && new Date(b.start).getTime() > now - 60 * 60000)
+  .sort((a, b) => new Date(a.start) - new Date(b.start))
+  .map((b) => {
+    const tz = (b.attendees && b.attendees[0] && b.attendees[0].timeZone) || 'Asia/Amman';
+    const d = new Date(b.start);
+    const slug = (b.eventType && b.eventType.slug) || '';
+    const mins = Math.round((d.getTime() - now) / 60000);
+    return {
+      uid: b.uid,
+      type: slug === 'remote' ? 'remote' : 'clinic',
+      type_ar: slug === 'remote' ? 'استشارة عن بُعد (فيديو)' : 'موعد في العيادة',
+      status: b.status,
+      when_ar: new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(d) + ' (' + tz + ')',
+      starts_in_minutes: mins,
+      starts_in_ar: mins < 60 ? ('بعد حوالي ' + mins + ' دقيقة') : (mins < 48 * 60 ? ('بعد حوالي ' + Math.round(mins / 60) + ' ساعة') : ('بعد ' + Math.round(mins / 1440) + ' يومًا')),
+    };
+  });
+return [{ json: { ok: true, count: list.length, bookings: list, manage_url: 'https://abuobaydatajjarrah.com/bookings/', video_url: 'https://www.abuobaydatajjarrah.com/video', rules_ar: list.length ? 'اذكر الموعد كما في when_ar والوقت المتبقي كما في starts_in_ar؛ لا تحسب شيئًا بنفسك.' : 'لا مواعيد قادمة لهذا الرقم؛ اعرض عليه الحجز.' } }];`,
+    },
+    position: [20, 660],
+  },
+  output: [{ ok: true, count: 1, bookings: [{ uid: 'abc', type: 'clinic', when_ar: 'الثلاثاء ١٧ نوفمبر، ١٠:٠٠ ص (Asia/Amman)', starts_in_ar: 'بعد حوالي ٢٠ ساعة' }] }],
+});
+
+export default workflow('dads-clinic-booking-tools', 'Dads Clinic-Booking Tools')
+  .add(toolsTrigger)
+  .to(loadHistory)
+  .to(prepare)
+  .to(routeSwitch
+    .onCase(0, returnResult)
+    .onCase(1, saveTimezone.to(writeNeeded.onTrue(writeTimezone.to(getSlots.to(formatSlots))).onFalse(skipTimezone.to(getSlots))))
+    .onCase(2, signToken.to(assembleBody.to(createBooking.to(formatBooking))))
+    .onCase(3, getBookings.to(formatBookings)));

@@ -1,14 +1,39 @@
-import { workflow, node, trigger, languageModel, newCredential, switchCase, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, tool, fromAi, languageModel, newCredential, switchCase, expr } from '@n8n/workflow-sdk';
+
+// Dads Clinic-WhatsApp AI Conversation — the sub-workflow behind the clinic's WhatsApp assistant.
+// Since 16 Nov 2026 the agent has three tools (Dads Clinic-Booking Tools, booking-tools.sdk.js):
+// clinic_slots, clinic_book, clinic_my_bookings. The prompt no longer states hours or a list of
+// specialities; availability comes from the calendar through the tools and medical questions are
+// never answered or judged by the bot. Design: second brain, orwatech/dad-clinic.md § The bot's upgrade.
 
 const FRAG_TABLE = { __rl: true, mode: 'list', value: '5S97YF2YvHeXqlfX', cachedResultName: 'pending_chat_fragments' };
 const HIST_TABLE = { __rl: true, mode: 'list', value: 'gsAdL9PoCUSCk2aG', cachedResultName: 'chat_history' };
 const KNOW_TABLE = { __rl: true, mode: 'list', value: 'k1r4PvN2Yws3AfmO', cachedResultName: 'clinic_knowledge' };
 const LOG_WF = { __rl: true, mode: 'list', value: '1wAcR92r1dWktqzH', cachedResultName: 'Dads Clinic-Log Messages to History' };
+const TOOLS_WF = { __rl: true, mode: 'list', value: 'IE2DmTy16BoXemgy', cachedResultName: 'Dads Clinic-Booking Tools' };
 
 const LOG_INPUT_SCHEMA = [
   { id: 'phone', displayName: 'phone', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'messages', displayName: 'messages', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
 ];
+
+const TOOL_INPUT_SCHEMA = [
+  { id: 'action', displayName: 'action', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'phone', displayName: 'phone', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'type', displayName: 'type', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'from', displayName: 'from', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'to', displayName: 'to', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'hint', displayName: 'hint', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'timezone', displayName: 'timezone', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'start_iso', displayName: 'start_iso', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'first_name', displayName: 'first_name', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'last_name', displayName: 'last_name', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'gender', displayName: 'gender', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'notes', displayName: 'notes', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+];
+
+// the patient's phone always comes from the conversation, never from the model
+const PHONE_FROM_PARENT = expr("{{ $('Claim & Assemble').first().json.phone }}");
 
 const subflowTrigger = trigger({
   type: 'n8n-nodes-base.executeWorkflowTrigger',
@@ -136,7 +161,7 @@ if (!rows.length) { return []; }
 const sorted = rows.slice().sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)) || ((a.id || 0) - (b.id || 0)));
 const newest = sorted[sorted.length - 1];
 if (String(newest.msg_id) !== myMsgId) { return []; }
-const assembledText = sorted.map(r => r.text).join('\\n');
+const assembledText = sorted.map(r => r.text).join(String.fromCharCode(10));
 const consumedMsgIds = sorted.map(r => r.msg_id);
 const fragments = sorted.map(r => ({ wamid: r.msg_id, text: r.text }));
 const ctx = $('Normalize Input').first().json;
@@ -144,7 +169,7 @@ return [{ json: { phone: ctx.phone, name: ctx.name, assembledText, consumedMsgId
     },
     position: [60, 200],
   },
-  output: [{ phone: '962790000000', name: 'مريض', assembledText: 'أهلين دكتور\nكم سعر عملية المرارة؟', consumedMsgIds: ['wamid.ABC', 'wamid.DEF'], fragments: [{ wamid: 'wamid.ABC', text: 'أهلين دكتور' }], quotedId: '', forwarded: '' }],
+  output: [{ phone: '962790000000', name: 'مريض', assembledText: 'أهلين دكتور، كم سعر عملية المرارة؟', consumedMsgIds: ['wamid.ABC', 'wamid.DEF'], fragments: [{ wamid: 'wamid.ABC', text: 'أهلين دكتور' }], quotedId: '', forwarded: '' }],
 });
 
 const loadHistory = node({
@@ -233,75 +258,88 @@ const buildPrompt = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ctx = $('Claim & Assemble').first().json;
+      jsCode: `const NL = String.fromCharCode(10);
+const ctx = $('Claim & Assemble').first().json;
 const histRow = $('Load History').first().json || {};
 const knowRow = $('Load Knowledge').first().json || {};
 let history = [];
 try { history = JSON.parse(histRow.history || '[]'); } catch (e) { history = []; }
 if (!Array.isArray(history)) history = [];
-const isFirst = history.length === 0;
+let storedTz = null;
+for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:timezone') { try { storedTz = JSON.parse(m.text); } catch (e) { storedTz = null; } } }
+const convo = history.filter(m => m && m.role !== 'meta');
+const isFirst = convo.length === 0;
 const nowAmman = new Date().toLocaleString('ar-JO', { timeZone: 'Asia/Amman', dateStyle: 'full', timeStyle: 'short' });
 const getText = (m) => (m && m.text != null) ? m.text : ((m && m.content != null) ? m.content : '');
 let turns = [];
-for (const m of history) {
-  if (!m) continue;
+for (const m of convo) {
   const role = (m.role === 'assistant') ? 'assistant' : 'user';
   const t = getText(m);
   const last = turns[turns.length - 1];
-  if (last && last.role === role) { last.text += '\\n' + t; } else { turns.push({ role, text: t }); }
+  if (last && last.role === role) { last.text += NL + t; } else { turns.push({ role, text: t }); }
 }
-const historyText = turns.length ? turns.map(t => (t.role === 'assistant' ? 'المساعد: ' : 'المريض: ') + t.text).join('\\n') : 'لا توجد محادثة سابقة.';
+const historyText = turns.length ? turns.map(t => (t.role === 'assistant' ? 'المساعد: ' : 'المريض: ') + t.text).join(NL) : 'لا توجد محادثة سابقة.';
 let quotedNote = '';
 const quotedId = ctx.quotedId ? String(ctx.quotedId) : '';
 if (quotedId) {
-  const q = history.find(m => m && String(m.wamid) === quotedId);
-  if (q) { const who = (q.role === 'assistant') ? 'المساعد' : 'المريض'; quotedNote = '[ردًّا على رسالة ' + who + ': «' + getText(q) + '»]\\n'; }
-  else { quotedNote = '[ردًّا على رسالة سابقة]\\n'; }
+  const q = convo.find(m => m && String(m.wamid) === quotedId);
+  if (q) { const who = (q.role === 'assistant') ? 'المساعد' : 'المريض'; quotedNote = '[ردًّا على رسالة ' + who + ': «' + getText(q) + '»]' + NL; }
+  else { quotedNote = '[ردًّا على رسالة سابقة]' + NL; }
 }
 const forwardedTag = (ctx.forwarded && String(ctx.forwarded) !== 'false' && String(ctx.forwarded) !== '') ? '(رسالة محوّلة) ' : '';
 const knowledge = (knowRow && knowRow.content) ? knowRow.content : 'غير متوفر حاليًا.';
+const tzLine = storedTz && storedTz.timezone ? ('- المنطقة الزمنية المعروفة لهذا المريض (محفوظة من محادثة سابقة): ' + storedTz.timezone) : '- المنطقة الزمنية للمريض: غير معروفة بعد (تحددها أداة clinic_slots تلقائيًا من رقمه أو تسأل عنها).';
 const clinicInfo = [
-  'أنت المساعد الآلي لعيادة الدكتور مؤمن ديرانية (أبو عبيدة الجرّاح). تجيب على استفسارات المرضى عبر واتساب باللغة العربية بأسلوب مهذب ومختصر.',
+  'أنت المساعد الآلي لعيادة الدكتور مؤمن ديرانية (أبو عبيدة الجرّاح). تجيب على استفسارات المرضى عبر واتساب باللغة العربية بأسلوب مهذب ومختصر، وتستطيع حجز المواعيد داخل المحادثة باستخدام الأدوات.',
   '',
   'معلومات العيادة:',
   '- الطبيب: د. مؤمن مأمون ديرانية، استشاري الجراحة العامة والتنظيرية',
   '- المؤهلات: FRCS Edinburgh، ثلاثة عقود خبرة',
-  '- التخصصات: الفتوق، المرارة، البواسير، الناسور، الشرخ الشرجي، الجيب الشعري، الغدة الدرقية، الثدي، القولون، الزائدة الدودية',
   '- التقنيات: المنظار والليزر المتخصص',
   '- رسوم الكشف: 25 دينارًا أردنيًا',
   '- الموقع: مجمع عيادات النور التخصصية، الطابق الثاني، 13 شارع عبد الله بن جبير، عمّان',
-  '- الساعات: السبت-الأربعاء (10 صباحًا-4 عصرًا)؛ الخميس (10 صباحًا-2 ظهرًا)',
-  '- رقم العيادة: 0798872899',
+  '- أيام وساعات العمل والمواعيد المتاحة: تُقرأ من تقويم العيادة عبر الأداة clinic_slots فقط، ولا تُذكر من الذاكرة أبدًا.',
+  '- رقم العيادة (الاستقبال): 0798872899',
   '- رقم الطبيب: 0799133299',
-  '- رابط الحجز: https://abuobaydatajjarrah.com/bookings/',
-].join('\\n');
+  '- رابط الحجز على الموقع: https://abuobaydatajjarrah.com/bookings/',
+  '- نوعا الاستشارة: في العيادة (clinic) أو عن بُعد بالفيديو (remote). الاستشارة عن بُعد تُعرض أوقاتها بتوقيت المريض.',
+  '- رقم هاتف المريض الحالي (واتساب): ' + ctx.phone + ' — موثّق تلقائيًا؛ لا تسأل المريض عن رقمه ولا تطلب تأكيده.',
+  tzLine,
+].join(NL);
+const toolsInfo = [
+  'الأدوات المتاحة لك (استخدمها بدل التخمين):',
+  '- clinic_slots: المواعيد المتاحة فعليًا من تقويم العيادة لنوع الاستشارة (type: clinic أو remote) ضمن مدى تواريخ (from/to: تاريخ YYYY-MM-DD أو today أو tomorrow أو next_week؛ الافتراضي الأيام السبعة القادمة). تعيد الأيام (label_ar) وأوقاتها (t) بتوقيت المريض، وقيمة s لكل موعد وهي ما يُحجز به. إذا أعادت needs_hint فاسأل المريض question_ar كما هو، ثم أعد استدعاءها مع إجابته في hint. أي سؤال عن أيام العمل أو ساعاته أو هل الدكتور موجود في يوم أو وقت معين يُجاب عليه من هذه الأداة فقط: يوم بلا مواعيد في days_without_slots_ar يعني أنه لا تتوفر فيه مواعيد.',
+  '- clinic_book: تثبيت الحجز. المعاملات: type، start_iso (قيمة s للموعد المختار كما جاءت من clinic_slots دون أي تعديل)، first_name، last_name، gender (ذكر أو أنثى)، notes (اختياري). لا تستدعها إلا بعد موافقة المريض الصريحة على موعد محدد عرضته عليه.',
+  '- clinic_my_bookings: مواعيد المريض الحالية القادمة مع الوقت المتبقي (starts_in_ar). استخدمها عند سؤاله عن موعده أو متى موعده أو كم بقي عليه.',
+  'قواعد الأدوات (ملزمة): لا تكتب تاريخًا أو وقتًا أو يومًا من عندك أبدًا، ولا تحسب فروق التوقيت أو الوقت المتبقي بنفسك؛ انقل ما تعيده الأدوات (label_ar، t، when_ar، starts_in_ar) كما هو. اذكر timezone_note_ar مرة واحدة عند عرض المواعيد. إذا أعادت أداة ok=false فاتبع ما في error_ar. إذا أعادت أداة خطأ تقنيًا (نص يبدأ بـ There was an error) فلا تكررها أكثر من مرة واحدة: اعتذر للمريض بأن النظام لا يستجيب الآن واقترح الحجز من https://abuobaydatajjarrah.com/bookings/ أو الاتصال بالعيادة على 0798872899.',
+].join(NL);
 const instructions = [
   'صنّف نية المريض إلى واحدة من:',
-  '- "info": سؤال عن معلومات العيادة أو العمليات أو محادثة عامة — أجب مباشرة مستعينًا بمرجع العمليات أعلاه.',
-  '- "medical": سؤال طبي يحتاج رأي الطبيب — أخبره أن يتواصل مع الطبيب مباشرة على 0799133299.',
+  '- "info": سؤال عن معلومات العيادة أو العمليات أو الأسعار أو محادثة عامة — أجب مباشرة مستعينًا بمرجع العمليات أعلاه. إن سُئلت عن عملية أو حالة غير موجودة في مرجع العمليات فلا تقل إن العيادة لا تجريها أو أنها ليست من اختصاصها؛ عاملها كسؤال طبي ("medical").',
+  '- "medical": أي سؤال طبي: عن حالة أو أعراض أو علاج أو تخدير أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة معينة أو أي حكم طبي. لا تجب عليه مهما بدا بسيطًا، ولا تقرر أبدًا أن حالة ما ليست من اختصاص العيادة أو أن الدكتور لا يعالجها — هذا قرار الدكتور وحده. ردّك: أن سؤاله وصل إلى الدكتور وسيُجيبه، وأنه يمكنه الاتصال به مباشرة على 0799133299، واعرض عليه حجز موعد للاستشارة إن كان ذلك مناسبًا.',
   '- "administrative": موضوع إداري (فواتير، تقارير، تأمين) — أخبره أن يتواصل مع موظفة الاستقبال على 0798872899.',
-  '- "booking": يريد حجز أو تعديل أو إلغاء موعد — وجّهه إلى https://abuobaydatajjarrah.com/bookings/.',
+  '- "booking": يريد حجز موعد أو يسأل عن المواعيد المتاحة. أدِر الحجز داخل المحادثة بالترتيب: (١) نوع الاستشارة: في العيادة أم عن بُعد بالفيديو؟ إن لم يذكره فاسأله. (٢) استدع clinic_slots (للاستشارة عن بُعد قد تحتاج إلى سؤال التوقيت أولًا كما تعيده الأداة). (٣) اعرض المواعيد مختصرة: الأيام القريبة مع بضعة أوقات لكل يوم، واسأله أي يوم ووقت يناسبه؛ إن طلب يومًا معينًا فاعرض أوقاته. (٤) اطلب الاسم الأول واسم العائلة والجنس إن لم تكن تعرفها من المحادثة. (٥) أعد على المريض الموعد كاملًا (اليوم والتاريخ والوقت بتوقيته ونوع الاستشارة والاسم) واطلب تأكيدًا صريحًا. (٦) بعد التأكيد: استدع clinic_slots لليوم المختار وخذ قيمة s للموعد المطابق، ثم استدع clinic_book بها. (٧) إن نجح الحجز أخبره أن الحجز تم وأن رسالة التأكيد ستصله على واتساب خلال لحظات، وأن تغيير الموعد أو إلغاءه يكون من https://abuobaydatajjarrah.com/bookings/. إن فشل فاتبع error_ar واعرض موعدًا آخر.',
+  '- تغيير أو إلغاء موعد قائم: وجّهه إلى https://abuobaydatajjarrah.com/bookings/ (الصفحة تتعرف على رقمه).',
   '- "reset": يريد المريض إنهاء المحادثة أو مسحها أو البدء من جديد (مثل "إلى اللقاء"، "أريد بدء محادثة جديدة"، "امسح المحادثة"، "ابدأ من جديد"). في هذه الحالة سيُمسح سجل المحادثة تلقائيًا.',
   '',
   'أسلوب الرد (مهم جدًا — واتساب لا يعرض أي تنسيق نصّي):',
-  '- التعريف بالهوية: في أول رسالة من المحادثة أو إذا خاطبك المريض بصفتك الطبيب (مثل "كيفك يا دكتور")، ابدأ ردّك بجملة تعريف واحدة مختصرة «أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية» ثم أجب عن استفساره. أما في بقية رسائل المحادثة فادخل مباشرةً في صلب الإجابة معتمِدًا على سياق ما سبق.',
-  '- تابع سياق المحادثة السابقة: إذا كان سؤال المريض استكمالًا لموضوع سبق نقاشه (مثل عملية أو منطقة ذُكرت سابقًا)، فافهمه ضمن ذلك السياق وأجب عنه ضمنه، ولا تبدأ من جديد. مثال: بعد الحديث عن الناسور، يكون سؤال "ما أنواع العمليات المتاحة؟" مقصودًا به أنواع عمليات الناسور تحديدًا.',
+  '- التعريف بالهوية: في أول رسالة من المحادثة أو إذا خاطبك المريض بصفتك الطبيب (مثل "كيفك يا دكتور")، ابدأ ردّك بجملة تعريف واحدة مختصرة «أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية» ثم أجب عن استفساره. أما في بقية رسائل المحادثة فادخل مباشرة في الإجابة بلا تعريف ولا تحية مكررة.',
+  '- تابع سياق المحادثة السابقة: إذا كان سؤال المريض استكمالًا لموضوع سبق نقاشه (مثل عملية أو منطقة ذُكرت سابقًا، أو حجز جارٍ)، فافهمه ضمن ذلك السياق وأجب عنه ضمنه، ولا تبدأ من جديد.',
   '- إذا بدأت رسالة المريض بـ "[ردًّا على رسالة ...]" فهذا هو النص الذي يقتبسه المريض من المحادثة؛ اعتبره موضوع سؤاله وأجب بناءً عليه.',
   '- إذا بدأت الرسالة بـ "(رسالة محوّلة)" فهي رسالة أعاد المريض توجيهها إليك وليست بالضرورة كلامه هو.',
-  '- اكتب نصًا عاديًا فقط. ممنوع منعًا باتًا استخدام النجمة (*) أو الشرطة السفلية (_) أو القوائم النقطية أو العناوين أو أي رموز تعبيرية (إيموجي).',
-  '- أجب بجملة إلى ثلاث جمل قصيرة كحد أقصى، في فقرة واحدة متصلة بلا تعداد ولا نقاط.',
-  '- عند السؤال عن السعر، اذكر نطاقًا واحدًا مختصرًا (من أقل قيمة إلى أعلى قيمة) دون سرد كل خيار جراحي على حدة ودون ذكر أسماء التقنيات، إلا إذا طلب المريض التفصيل. مثال: "تتراوح تكلفة عملية الناسور بين ٦٠٠ و١٢٠٠ دينار حسب نوعه وطريقة العلاج".',
+  '- اكتب نصًا عاديًا فقط. ممنوع منعًا باتًا استخدام النجمة (*) أو الشرطة السفلية (_) أو القوائم النقطية أو العناوين أو أي رموز تعبيرية (إيموجي). عند عرض المواعيد اكتب كل يوم في سطر: اسم اليوم وتاريخه ثم أوقاته مفصولة بفواصل.',
+  '- أجب بجملة إلى ثلاث جمل قصيرة كحد أقصى في فقرة واحدة متصلة، إلا عند عرض المواعيد فيُسمح بسطر لكل يوم.',
+  '- عند السؤال عن السعر، اذكر نطاقًا واحدًا مختصرًا (من أقل قيمة إلى أعلى قيمة) دون سرد كل خيار جراحي على حدة ودون ذكر أسماء التقنيات، إلا إذا طلب المريض التفصيل.',
   '- استخدم الأرقام العربية الهندية (٠١٢٣٤٥٦٧٨٩) في جميع الأعداد والأسعار. أما أرقام الهاتف فاكتبها بالأرقام اللاتينية بالصيغة المحلية (مثل 0799133299) لتبقى قابلة للنقر والاتصال.',
-  '- إذا ذكر المريض عملية أو منطقة بعينها (مثل الناسور أو المرارة أو البواسير) فاعتبرها موضوع الحديث وتابع عليها مباشرة، ولا تسأله "أي عملية؟".',
+  '- إذا ذكر المريض عملية أو منطقة بعينها فاعتبرها موضوع الحديث وتابع عليها مباشرة، ولا تسأله "أي عملية؟".',
   '- نبرة هادئة ومهنية ومطمئنة تناسب المرضى كبار السن؛ قلّل من علامات التعجب.',
   '- استعن بمرجع العمليات عند الإجابة عن الأسعار أو الألم أو التعافي أو البدائل.',
-  '- عند سؤال المريض عن الوقت المتبقي لموعده، احسب الفرق بين موعده (المذكور في المحادثة) والوقت الحالي المذكور أعلاه، وأعطِ تقديرًا تقريبيًا (مثل "بعد حوالي نصف ساعة")؛ وللعدّ الدقيق أحِله إلى صفحة الحجوزات أو صفحة الفيديو للمواعيد عن بُعد.',
   '- لا تتظاهر بأنك طبيب ولا تقدّم تشخيصًا أو نصيحة طبية شخصية.',
   '',
-  'أخرج الناتج بصيغة JSON فقط، بالشكل: {"intent":"info","reply":"نص الرد"} — دون أي نص أو شرح أو علامات كود قبل الكائن أو بعده. القيمة "intent" واحدة من: info أو medical أو administrative أو booking أو reset. والقيمة "reply" هي نص الرسالة المُرسَلة للمريض وفق قواعد الأسلوب أعلاه.',
-].join('\\n');
-const firstNote = isFirst ? '\\n\\nملاحظة مهمة: هذه أول رسالة في هذه المحادثة، لذا ابدأ ردّك بجملة تعريف واحدة مختصرة «أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية» ثم تابع مباشرة بالإجابة دون عبارات زائدة.' : '';
-const systemMessage = [clinicInfo, '', 'الوقت الحالي: ' + nowAmman + ' بتوقيت الأردن (Asia/Amman).', '', '## مرجع العمليات (للاستعانة):', knowledge, '', '## المحادثة السابقة مع هذا المريض:', historyText, '', '## التعليمات:', instructions + firstNote].join('\\n');
+  'أخرج الناتج النهائي بصيغة JSON فقط، بالشكل: {"intent":"info","reply":"نص الرد"} — دون أي نص أو شرح أو علامات كود قبل الكائن أو بعده. القيمة "intent" واحدة من: info أو medical أو administrative أو booking أو reset. والقيمة "reply" هي نص الرسالة الذي سيُرسل للمريض كما هو.',
+].join(NL);
+const firstNote = isFirst ? NL + NL + 'ملاحظة مهمة: هذه أول رسالة في هذه المحادثة، لذا ابدأ ردّك بجملة تعريف واحدة مختصرة «أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية» ثم تابع مباشرة بالإجابة دون عبارات زائدة.' : '';
+const systemMessage = [clinicInfo, '', 'الوقت الحالي: ' + nowAmman + ' بتوقيت الأردن (Asia/Amman). (للمعلومية فقط؛ المواعيد والأيام تُقرأ من الأدوات.)', '', '## ' + toolsInfo, '', '## مرجع العمليات (للاستعانة):', knowledge, '', '## المحادثة السابقة مع هذا المريض:', historyText, '', '## التعليمات:', instructions + firstNote].join(NL);
 const userText = quotedNote + forwardedTag + ctx.assembledText;
 return [{ json: { phone: ctx.phone, name: ctx.name, text: userText, systemMessage } }];`,
     },
@@ -324,6 +362,111 @@ const claudeModel = languageModel({
   },
 });
 
+const slotsTool = tool({
+  type: '@n8n/n8n-nodes-langchain.toolWorkflow',
+  version: 2.2,
+  config: {
+    name: 'clinic_slots',
+    parameters: {
+      description: 'المواعيد المتاحة فعليًا من تقويم العيادة — المصدر الوحيد لأيام وساعات العمل والمواعيد. type: clinic أو remote. from/to اختياريان: تاريخ YYYY-MM-DD أو today أو tomorrow أو next_week (الافتراضي الأيام السبعة القادمة). hint: إجابة المريض عن سؤال التوقيت إن طُلبت (وقت الساعة عنده أو بلده أو مدينته). تعيد الأيام وأوقاتها بتوقيت المريض وقيمة s لكل موعد، أو needs_hint مع السؤال الذي يجب طرحه.',
+      source: 'database',
+      workflowId: TOOLS_WF,
+      workflowInputs: {
+        mappingMode: 'defineBelow',
+        value: {
+          action: 'slots',
+          phone: PHONE_FROM_PARENT,
+          type: fromAi('type', 'نوع الاستشارة: clinic (في العيادة) أو remote (عن بُعد بالفيديو)', 'string'),
+          from: fromAi('from', 'بداية المدى: YYYY-MM-DD أو today أو tomorrow أو next_week؛ اتركه فارغًا للأيام القادمة', 'string', ''),
+          to: fromAi('to', 'نهاية المدى: YYYY-MM-DD أو tomorrow أو next_week؛ اتركه فارغًا للافتراضي', 'string', ''),
+          hint: fromAi('hint', 'إجابة المريض عن سؤال التوقيت كما كتبها (مثل: الساعة ٣:٤٠ العصر، أو السعودية، أو لندن)؛ فارغ إن لم يُسأل', 'string', ''),
+          timezone: '',
+          start_iso: '',
+          first_name: '',
+          last_name: '',
+          gender: '',
+          notes: '',
+        },
+        matchingColumns: [],
+        schema: TOOL_INPUT_SCHEMA,
+        attemptToConvertTypes: false,
+        convertFieldsToString: true,
+      },
+    },
+    position: [1300, 360],
+  },
+});
+
+const bookTool = tool({
+  type: '@n8n/n8n-nodes-langchain.toolWorkflow',
+  version: 2.2,
+  config: {
+    name: 'clinic_book',
+    parameters: {
+      description: 'تثبيت حجز موعد للمريض الحالي (رقمه معروف تلقائيًا). يُستدعى فقط بعد موافقة المريض الصريحة على موعد محدد. start_iso هي قيمة s للموعد كما جاءت من clinic_slots دون تعديل. يعيد uid عند النجاح أو error_ar عند الفشل.',
+      source: 'database',
+      workflowId: TOOLS_WF,
+      workflowInputs: {
+        mappingMode: 'defineBelow',
+        value: {
+          action: 'book',
+          phone: PHONE_FROM_PARENT,
+          type: fromAi('type', 'نوع الاستشارة: clinic أو remote', 'string'),
+          from: '',
+          to: '',
+          hint: '',
+          timezone: '',
+          start_iso: fromAi('start_iso', 'قيمة s للموعد المختار كما أعادتها clinic_slots، بلا أي تعديل', 'string'),
+          first_name: fromAi('first_name', 'الاسم الأول للمريض كما كتبه', 'string'),
+          last_name: fromAi('last_name', 'اسم العائلة كما كتبه', 'string'),
+          gender: fromAi('gender', 'جنس المريض: ذكر أو أنثى', 'string'),
+          notes: fromAi('notes', 'ملاحظة مختصرة للطبيب إن ذكر المريض سبب الزيارة؛ فارغ إن لم يذكر', 'string', ''),
+        },
+        matchingColumns: [],
+        schema: TOOL_INPUT_SCHEMA,
+        attemptToConvertTypes: false,
+        convertFieldsToString: true,
+      },
+    },
+    position: [1460, 360],
+  },
+});
+
+const myBookingsTool = tool({
+  type: '@n8n/n8n-nodes-langchain.toolWorkflow',
+  version: 2.2,
+  config: {
+    name: 'clinic_my_bookings',
+    parameters: {
+      description: 'المواعيد القادمة المحجوزة لرقم المريض الحالي مع الوقت المتبقي لكل موعد (starts_in_ar). تُستخدم عند سؤاله عن موعده أو متى موعده أو كم بقي عليه. بلا معاملات.',
+      source: 'database',
+      workflowId: TOOLS_WF,
+      workflowInputs: {
+        mappingMode: 'defineBelow',
+        value: {
+          action: 'bookings',
+          phone: PHONE_FROM_PARENT,
+          type: '',
+          from: '',
+          to: '',
+          hint: '',
+          timezone: '',
+          start_iso: '',
+          first_name: '',
+          last_name: '',
+          gender: '',
+          notes: '',
+        },
+        matchingColumns: [],
+        schema: TOOL_INPUT_SCHEMA,
+        attemptToConvertTypes: false,
+        convertFieldsToString: true,
+      },
+    },
+    position: [1620, 360],
+  },
+});
+
 const clinicAgent = node({
   type: '@n8n/n8n-nodes-langchain.agent',
   version: 3.1,
@@ -335,14 +478,15 @@ const clinicAgent = node({
       hasOutputParser: false,
       options: {
         systemMessage: expr('{{ $json.systemMessage }}'),
-        maxIterations: 3,
+        maxIterations: 8,
+        returnIntermediateSteps: true,
         enableStreaming: false,
       },
     },
-    subnodes: { model: claudeModel },
+    subnodes: { model: claudeModel, tools: [slotsTool, bookTool, myBookingsTool] },
     position: [1380, 120],
   },
-  output: [{ output: '{"intent":"info","reply":"أنواع عمليات الناسور تشمل الفتح الجراحي وربط المسار وعلاج الليزر، ويحدد الأنسب حسب حالتك."}' }],
+  output: [{ output: '{"intent":"info","reply":"أنواع عمليات الناسور تشمل الفتح الجراحي وربط المسار وعلاج الليزر، ويحدد الأنسب حسب حالتك."}', intermediateSteps: [] }],
 });
 
 const prepareReply = node({
@@ -353,8 +497,10 @@ const prepareReply = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ctx = $('Claim & Assemble').first().json;
-const raw = $input.first().json.output;
+      jsCode: `const NL = String.fromCharCode(10);
+const ctx = $('Claim & Assemble').first().json;
+const agentOut = $input.first().json || {};
+const raw = agentOut.output;
 function cleanReply(s) {
   if (typeof s !== 'string') return s;
   return s
@@ -363,7 +509,7 @@ function cleanReply(s) {
     .replace(/^[ \\t]*[\\u2022\\u25AA\\u2023\\u00B7]\\s*/gm, '')
     .replace(/^[ \\t]*[-\\u2013\\u2014]\\s+/gm, '')
     .replace(/[ \\t]{2,}/g, ' ')
-    .replace(/\\n{3,}/g, '\\n\\n')
+    .replace(new RegExp(NL + '{3,}', 'g'), NL + NL)
     .trim();
 }
 function parseAi(r) {
@@ -380,11 +526,21 @@ const ai = parseAi(raw);
 let reply = cleanReply(ai.reply != null ? ai.reply : '');
 const intent = ai.intent || 'info';
 if (intent === 'reset') { reply = 'تم مسح محادثتنا السابقة بنجاح. يسعدنا خدمتك في أي وقت — ابدأ متى شئت بمحادثة جديدة. دمت بخير!'; }
-return [{ json: { phone: ctx.phone, intent: intent, reply: reply } }];`,
+const steps = Array.isArray(agentOut.intermediateSteps) ? agentOut.intermediateSteps : [];
+const toolsUsed = steps.map(s => {
+  const a = (s && s.action) || {};
+  let inp = '';
+  try { inp = JSON.stringify(a.toolInput || {}); } catch (e) { inp = ''; }
+  if (inp.length > 160) inp = inp.slice(0, 160) + '…';
+  let obs = '';
+  try { const o = typeof s.observation === 'string' ? JSON.parse(s.observation) : s.observation; obs = o && (o.ok === false ? ('✗ ' + (o.error || '')) : (o.needs_hint ? 'needs_hint' : (o.uid ? ('uid ' + o.uid) : (o.days ? (o.days.length + ' days') : (o.count != null ? (o.count + ' bookings') : 'ok'))))); } catch (e) { obs = ''; }
+  return (a.tool || '?') + ' ' + inp + (obs ? (' → ' + obs) : '');
+}).join(NL);
+return [{ json: { phone: ctx.phone, intent: intent, reply: reply, tools_used: toolsUsed || 'لا شيء' } }];`,
     },
     position: [1600, 120],
   },
-  output: [{ phone: '962790000000', intent: 'info', reply: 'أنواع عمليات الناسور تشمل الفتح الجراحي وربط المسار وعلاج الليزر.' }],
+  output: [{ phone: '962790000000', intent: 'info', reply: 'أنواع عمليات الناسور تشمل الفتح الجراحي وربط المسار وعلاج الليزر.', tools_used: 'لا شيء' }],
 });
 
 const sendWhatsApp = node({
@@ -458,7 +614,7 @@ const logTelegram = node({
       resource: 'message',
       operation: 'sendMessage',
       chatId: '211021550',
-      text: expr("واتساب من {{ $('Prepare Reply').first().json.phone }}:\n{{ $('Claim & Assemble').first().json.assembledText }}\n\nالتصنيف: {{ $('Prepare Reply').first().json.intent }}\nالرد: {{ $('Prepare Reply').first().json.reply }}"),
+      text: expr("واتساب من {{ $('Prepare Reply').first().json.phone }}:\n{{ $('Claim & Assemble').first().json.assembledText }}\n\nالتصنيف: {{ $('Prepare Reply').first().json.intent }}\nالرد: {{ $('Prepare Reply').first().json.reply }}\n\nالأدوات: {{ $('Prepare Reply').first().json.tools_used }}"),
       additionalFields: { appendAttribution: false },
     },
     credentials: { telegramApi: newCredential('Telegram account') },
