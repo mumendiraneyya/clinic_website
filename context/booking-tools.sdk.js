@@ -207,8 +207,11 @@ function normOff(off) { while (off <= -720) off += 1440; while (off > 840) off -
 let history = [];
 try { history = JSON.parse(histRow.history || '[]'); } catch (e) { history = []; }
 if (!Array.isArray(history)) history = [];
-let stored = null;
-for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:timezone') { try { stored = JSON.parse(m.text); } catch (e) { stored = null; } } }
+let stored = null, draft = null;
+for (const m of history) {
+  if (m && m.role === 'meta' && m.wamid === 'meta:timezone') { try { stored = JSON.parse(m.text); } catch (e) { stored = null; } }
+  if (m && m.role === 'meta' && m.wamid === 'meta:draft') { try { draft = JSON.parse(m.text); } catch (e) { draft = null; } }
+}
 
 function resolveZone() {
   const pz = prefixZone(phone);
@@ -236,12 +239,15 @@ function resolveZone() {
   return { zone: null, basis: 'unknown', candidates: pz.multi || [] };
 }
 
-const out = { action, phone, type, event_type_id: EVENT[type], route: 'return', result: null, history_out: '' };
+let typeEff = type;
+if (action === 'book' && draft && draft.type) typeEff = draft.type === 'remote' ? 'remote' : 'clinic';
+const out = { action, phone, type: typeEff, event_type_id: EVENT[typeEff], route: 'return', result: null, history_out: '', history_base: JSON.stringify(history), draft: draft };
 if (!phone) { out.result = { ok: false, error: 'missing_phone' }; return [{ json: out }]; }
 
 const QUESTION_AR = 'حتى أعرض لك الأوقات بتوقيتك المحلي، كم الساعة عندك الآن تقريبًا؟ (أو اذكر بلدك أو مدينتك إن أحببت)';
 let tz = 'Asia/Amman', basis = 'clinic';
-if (type === 'remote') {
+if (action === 'book' && draft && draft.timezone && validTz(draft.timezone)) { tz = draft.timezone; basis = 'draft'; }
+else if (out.type === 'remote') {
   const r = resolveZone();
   if (!r.zone) {
     out.result = { ok: false, needs_hint: true, question_ar: QUESTION_AR, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء clinic_slots مع إجابته في hint.' };
@@ -249,10 +255,10 @@ if (type === 'remote') {
   }
   tz = r.zone; basis = r.basis;
 }
-out.timezone = tz; out.timezone_basis = basis; out.timezone_note_ar = type === 'remote' ? ('الأوقات ب' + zoneName(tz) + (basis === 'prefix' ? ' (حسب رمز الدولة في رقمك؛ إن كنت في مكان آخر فأخبرني)' : '')) : ('الأوقات ب' + zoneName('Asia/Amman') + ' (موعد في العيادة)');
+out.timezone = tz; out.timezone_basis = basis; out.timezone_note_ar = out.type === 'remote' ? ('الأوقات ب' + zoneName(tz) + (basis === 'prefix' ? ' (حسب رمز الدولة في رقمك؛ إن كنت في مكان آخر فأخبرني)' : '')) : ('الأوقات ب' + zoneName('Asia/Amman') + ' (موعد في العيادة)');
 
 // persist a newly learned zone as a meta entry in the blob (kept by the logger when it trims)
-if (type === 'remote' && (!stored || stored.timezone !== tz) && basis !== 'model') {
+if (out.type === 'remote' && (!stored || stored.timezone !== tz) && basis !== 'model') {
   const rest = history.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:timezone'));
   rest.push({ wamid: 'meta:timezone', role: 'meta', text: JSON.stringify({ timezone: tz, basis, at: NOW.toISOString() }), ts: NOW.toISOString() });
   out.history_out = JSON.stringify(rest);
@@ -302,9 +308,21 @@ if (action === 'bookings') {
   return [{ json: out }];
 }
 if (action === 'book') {
-  const startIso = S(inp.start_iso);
+  // HARD GATES (16 Nov 2026, after a test booking leaked into production):
+  // 1. only the slot the patient picked through clinic_slots (the stored draft) can be booked — the model's start_iso is not trusted;
+  // 2. the patient's latest message must be an explicit yes to an assistant message that asked for confirmation.
+  if (!draft || !draft.s) { out.result = { ok: false, error: 'no_draft', error_ar: 'لا يوجد موعد مختار بعد. استدعِ clinic_slots مع كلام المريض عن اليوم والوقت في pick أولًا، ثم أعد الموعد عليه واطلب تأكيده.' }; return [{ json: out }]; }
+  const convo = history.filter((m) => m && m.role !== 'meta');
+  let lastUser = null, lastAssistant = null;
+  for (let i = convo.length - 1; i >= 0; i--) { const m = convo[i]; if (!lastUser && m.role === 'user') lastUser = m; else if (lastUser && !lastAssistant && m.role === 'assistant') { lastAssistant = m; break; } }
+  const uN = normAr(S(lastUser && lastUser.text));
+  const aN = normAr(S(lastAssistant && lastAssistant.text));
+  const askedConfirm = /تؤكد|تاكيد|تأكيد|يناسبك|موافق|نثبت|اثبت|أثبت|احجز لك|أحجز لك|هل احجز|هل أحجز/.test(aN);
+  const saidYes = /(^|\s|،|,)(نعم|اي|ايوه|ايوا|اه|آه|اكيد|بالتاكيد|تمام|موافق|موافقه|اوك|اوكي|ok|okay|yes|صح|ماشي|اكد|اكدي|اكدوا|ثبت|ثبتوا|احجز|احجزوا|احجزيه|احجزه|خلص|ممتاز|يناسبني|مناسب|زين|طيب)(\s|،|,|\.|!|$)/.test(uN) && !/(^|\s)(لا|مو|ما|ليس|غير|لأ|لاء)(\s)/.test(uN.slice(0, 12));
+  if (!askedConfirm || !saidYes) { out.result = { ok: false, error: 'not_confirmed', error_ar: 'لم يؤكد المريض الموعد صراحةً بعد. أعد عليه الموعد كاملًا (' + (draft.label_ar || '') + ' الساعة ' + (draft.t || '') + ') واسأله: هل تؤكد هذا الموعد؟ ولا تحجز قبل أن يجيب بنعم.' }; return [{ json: out }]; }
+  const startIso = draft.s;
   const d = new Date(startIso);
-  if (!startIso || isNaN(d.getTime())) { out.result = { ok: false, error: 'invalid_start_iso', error_ar: 'قيمة الموعد غير صالحة؛ استدعِ clinic_slots لليوم المطلوب وخذ قيمة s للموعد المطابق.' }; return [{ json: out }]; }
+  if (isNaN(d.getTime())) { out.result = { ok: false, error: 'invalid_draft', error_ar: 'الموعد المحفوظ غير صالح؛ استدعِ clinic_slots مع pick من جديد.' }; return [{ json: out }]; }
   if (d.getTime() < NOW.getTime() + 45 * 60000) { out.result = { ok: false, error: 'too_soon', error_ar: 'هذا الموعد قريب جدًا أو مضى؛ اعرض موعدًا آخر من clinic_slots.' }; return [{ json: out }]; }
   const first = S(inp.first_name), last = S(inp.last_name);
   if (!first || !last) { out.result = { ok: false, error: 'missing_name', error_ar: 'اطلب من المريض اسمه الأول واسم عائلته قبل الحجز.' }; return [{ json: out }]; }
@@ -313,7 +331,7 @@ if (action === 'book') {
   if (!g) { out.result = { ok: false, error: 'missing_gender', error_ar: 'اسأل المريض عن جنسه (ذكر أم أنثى) قبل الحجز؛ يلزم لصياغة رسائل التأكيد.' }; return [{ json: out }]; }
   out.route = 'book';
   out.book_body = {
-    eventTypeId: EVENT[type],
+    eventTypeId: EVENT[out.type],
     start: d.toISOString(),
     attendee: { name: first + ' ' + last, phoneNumber: '+' + phone, timeZone: tz, language: 'ar' },
     bookingFieldsResponses: { attendeePhoneNumber: '+' + phone, gender: gender, notes: S(inp.notes) || '' },
@@ -503,8 +521,19 @@ if (p.pick) {
   }
 }
 for (const day of days) { for (const sl of day.slots) { delete sl._min; } }
+let draftHistory = '';
+const tzRow = $('Timezone Row').first().json || {};
+let baseHist = [];
+try { baseHist = JSON.parse((tzRow.write === 'yes' && tzRow.history) ? tzRow.history : (p.history_base || '[]')); } catch (e) { baseHist = []; }
+if (pick && pick.found) {
+  const rest = baseHist.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:draft'));
+  rest.push({ wamid: 'meta:draft', role: 'meta', text: JSON.stringify({ type: p.type, s: pick.s, t: pick.t, label_ar: pick.label_ar, timezone: tz, at: new Date().toISOString() }), ts: new Date().toISOString() });
+  draftHistory = JSON.stringify(rest);
+}
 const noSlotsAr = noSlots.map((d) => { const [y, m, dd] = d.split('-').map(Number); return new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(Date.UTC(y, m - 1, dd))); });
 return [{ json: {
+  _draft_history: draftHistory,
+  _phone: p.phone,
   ok: true,
   type: p.type,
   timezone: tz,
@@ -519,6 +548,166 @@ return [{ json: {
     position: [460, 180],
   },
   output: [{ ok: true, type: 'remote', timezone: 'Asia/Riyadh', timezone_note_ar: 'الأوقات بتوقيت السعودية', range: { from: '2026-11-17', to: '2026-11-23', today: '2026-11-16' }, days: [{ date: '2026-11-17', label_ar: 'الثلاثاء ١٧ نوفمبر', slots: [{ s: '2026-11-17T07:00:00.000Z', t: '١٠:٠٠ ص' }] }], days_without_slots_ar: ['الجمعة ٢٠ نوفمبر'] }],
+});
+
+const draftRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Draft Row',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const f = $('Format Slots').first().json;
+return [{ json: { phone: f._phone, history: f._draft_history || '', write: f._draft_history ? 'yes' : 'no' } }];` },
+    position: [680, 180],
+  },
+  output: [{ phone: '966500000000', history: '[]', write: 'yes' }],
+});
+
+const draftNeeded = node({
+  type: 'n8n-nodes-base.if',
+  version: 2.2,
+  config: {
+    name: 'New Draft?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 },
+        conditions: [{ id: 'd1', leftValue: expr('{{ $json.write }}'), rightValue: 'yes', operator: { type: 'string', operation: 'equals' } }],
+        combinator: 'and',
+      },
+      options: {},
+    },
+    position: [900, 180],
+  },
+  output: [{ phone: '966500000000', history: '[]', write: 'yes' }],
+});
+
+const saveDraft = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save Draft',
+    parameters: {
+      operation: 'upsert',
+      dataTableId: HIST_TABLE,
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'phone', condition: 'eq', keyValue: expr('{{ $json.phone }}') }] },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: { phone: expr('{{ $json.phone }}'), history: expr('{{ $json.history }}') },
+        matchingColumns: ['phone'],
+        schema: [
+          { id: 'phone', displayName: 'phone', required: false, defaultMatch: false, display: true, type: 'string', readOnly: false, removed: false },
+          { id: 'history', displayName: 'history', required: false, defaultMatch: false, display: true, type: 'string', readOnly: false, removed: false },
+        ],
+        attemptToConvertTypes: false,
+        convertFieldsToString: false,
+      },
+      options: {},
+    },
+    alwaysOutputData: true,
+    position: [1120, 120],
+  },
+  output: [{ phone: '966500000000', history: '[]' }],
+});
+
+const skipDraft = node({
+  type: 'n8n-nodes-base.noOp',
+  version: 1,
+  config: { name: 'Keep Draft', parameters: {}, position: [1120, 260] },
+  output: [{ write: 'no' }],
+});
+
+const returnSlots = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Return Slots',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const f = JSON.parse(JSON.stringify($('Format Slots').first().json));
+delete f._draft_history; delete f._phone;
+return [{ json: f }];` },
+    position: [1340, 180],
+  },
+  output: [{ ok: true, type: 'remote', days: [] }],
+});
+
+const clearDraft = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Clear Draft Row',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `const p = $('Prepare').first().json;
+const b = $('Format Booking').first().json || {};
+let hist = [];
+try { hist = JSON.parse(p.history_base || '[]'); } catch (e) { hist = []; }
+const rest = hist.filter((m) => !(m && m.role === 'meta' && m.wamid === 'meta:draft'));
+return [{ json: { phone: p.phone, history: JSON.stringify(rest), write: (b.ok && p.draft) ? 'yes' : 'no' } }];` },
+    position: [680, 420],
+  },
+  output: [{ phone: '966500000000', history: '[]', write: 'yes' }],
+});
+
+const clearNeeded = node({
+  type: 'n8n-nodes-base.if',
+  version: 2.2,
+  config: {
+    name: 'Draft To Clear?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'loose', version: 2 },
+        conditions: [{ id: 'e1', leftValue: expr('{{ $json.write }}'), rightValue: 'yes', operator: { type: 'string', operation: 'equals' } }],
+        combinator: 'and',
+      },
+      options: {},
+    },
+    position: [900, 420],
+  },
+  output: [{ phone: '966500000000', history: '[]', write: 'yes' }],
+});
+
+const saveCleared = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Save Cleared Draft',
+    parameters: {
+      operation: 'upsert',
+      dataTableId: HIST_TABLE,
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'phone', condition: 'eq', keyValue: expr('{{ $json.phone }}') }] },
+      columns: {
+        mappingMode: 'defineBelow',
+        value: { phone: expr('{{ $json.phone }}'), history: expr('{{ $json.history }}') },
+        matchingColumns: ['phone'],
+        schema: [
+          { id: 'phone', displayName: 'phone', required: false, defaultMatch: false, display: true, type: 'string', readOnly: false, removed: false },
+          { id: 'history', displayName: 'history', required: false, defaultMatch: false, display: true, type: 'string', readOnly: false, removed: false },
+        ],
+        attemptToConvertTypes: false,
+        convertFieldsToString: false,
+      },
+      options: {},
+    },
+    alwaysOutputData: true,
+    position: [1120, 360],
+  },
+  output: [{ phone: '966500000000', history: '[]' }],
+});
+
+const keepDraft = node({
+  type: 'n8n-nodes-base.noOp',
+  version: 1,
+  config: { name: 'Keep Draft As Is', parameters: {}, position: [1120, 500] },
+  output: [{ write: 'no' }],
+});
+
+const returnBooking = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Return Booking',
+    parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `return [{ json: $('Format Booking').first().json }];` },
+    position: [1340, 420],
+  },
+  output: [{ ok: true, uid: 'abc' }],
 });
 
 const signToken = node({
@@ -678,6 +867,6 @@ export default workflow('dads-clinic-booking-tools', 'Dads Clinic-Booking Tools'
   .to(prepare)
   .to(routeSwitch
     .onCase(0, returnResult)
-    .onCase(1, saveTimezone.to(writeNeeded.onTrue(writeTimezone.to(getSlots.to(formatSlots))).onFalse(skipTimezone.to(getSlots))))
-    .onCase(2, signToken.to(assembleBody.to(createBooking.to(formatBooking))))
+    .onCase(1, saveTimezone.to(writeNeeded.onTrue(writeTimezone.to(getSlots.to(formatSlots.to(draftRow.to(draftNeeded.onTrue(saveDraft.to(returnSlots)).onFalse(skipDraft.to(returnSlots))))))).onFalse(skipTimezone.to(getSlots))))
+    .onCase(2, signToken.to(assembleBody.to(createBooking.to(formatBooking.to(clearDraft.to(clearNeeded.onTrue(saveCleared.to(returnBooking)).onFalse(keepDraft.to(returnBooking))))))))
     .onCase(3, getBookings.to(formatBookings)));
