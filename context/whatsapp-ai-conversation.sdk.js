@@ -299,14 +299,14 @@ const systemMessage = [
   '',
   '## التعليمات:',
   'أخرج JSON واحدًا فقط بهذه الحقول:',
-  '- "intent": واحد من: "booking" (يريد حجزًا أو يسأل عن المواعيد أو أيام العمل، أو يجيب على سؤال من أسئلة الحجز: يوم، وقت، اسم، جنس، نعم/لا، نوع الاستشارة)، "change" (يريد تغيير موعد قائم)، "cancel" (يريد إلغاء موعد قائم)، "medical" (أي سؤال طبي أو حكم طبي أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة؛ وأي سؤال عن عملية غير موجودة في المرجع)، "administrative" (فواتير، تقارير، تأمين)، "reset" (يريد مسح المحادثة أو البدء من جديد)، "info" (سؤال عن معلومات العيادة أو عملية موجودة في المرجع أو سعرها، أو تحية ومحادثة عامة).',
+  '- "intent": واحد من: "booking" (يريد حجزًا أو يسأل عن المواعيد المتاحة أو أيام العمل، أو يجيب على سؤال من أسئلة الحجز: يوم، وقت، اسم، جنس، نعم/لا، نوع الاستشارة)، "mybooking" (يسأل عن موعده هو: هل عندي موعد، متى موعدي، شو موعدي)، "change" (يريد تغيير موعد قائم)، "cancel" (يريد إلغاء موعد قائم)، "medical" (أي سؤال طبي أو حكم طبي أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة؛ وأي سؤال عن عملية غير موجودة في المرجع)، "administrative" (فواتير، تقارير، تأمين)، "reset" (يريد مسح المحادثة أو البدء من جديد)، "info" (سؤال عن معلومات العيادة أو عملية موجودة في المرجع أو سعرها، أو تحية ومحادثة عامة).',
   '- "mood": "frustrated" إذا كان المريض غاضبًا أو محبطًا أو يشتم أو يقول إنك لا تفهم، وإلا "neutral".',
   '- "type": "clinic" إذا قال إنه يريد الموعد في العيادة، "remote" إذا قال عن بُعد أو فيديو أو أونلاين، وإلا null. لا تستنتج remote من بلد المريض.',
   '- "when_text": كلام المريض عن اليوم أو الوقت الذي يريده كما كتبه حرفيًا (مثل: "بكرة الساعة اثنين ونص"، "الثلاثاء الصبح")، وإلا null. لا تحوّله ولا تصحّحه.',
   '- "first_name" و"last_name": إن ذكر اسمه في هذه الرسالة، وإلا null.',
   '- "gender": "ذكر" أو "أنثى" إن ذكره أو دلّ عليه (رجال، شب، بنت، سيدة…)، وإلا null.',
   '- "answer": "yes" إذا كانت الرسالة موافقة أو تأكيدًا على سؤالنا الأخير (نعم، اي، ايوه، اه، أكيد، تمام، موافق، أؤكد، خلص…)، "no" إذا كانت رفضًا، وإلا null.',
-  '- "reply": نص الرد للمريض فقط عندما تكون النية info أو administrative: جملة إلى ثلاث جمل قصيرة، نص عادي بلا نجوم أو شرطات سفلية أو قوائم أو إيموجي، أرقام عربية هندية للأعداد والأسعار وأرقام الهاتف لاتينية (0799133299). للأسعار نطاق واحد مختصر. لا تتظاهر بأنك طبيب. في غير ذلك اجعل reply سلسلة فارغة.',
+  '- "reply": نص الرد للمريض عندما تكون النية info أو administrative، وأيضًا عندما تتضمن رسالته سؤالًا جانبيًا في أثناء الحجز (عن التوقيت أو الموقع أو السعر أو مدة الموعد…) فاكتب جوابه القصير هنا مهما كانت النية؛ لا تذكر مواعيد متاحة ولا تؤكد حجزًا في reply: جملة إلى ثلاث جمل قصيرة، نص عادي بلا نجوم أو شرطات سفلية أو قوائم أو إيموجي، أرقام عربية هندية للأعداد والأسعار وأرقام الهاتف لاتينية (0799133299). للأسعار نطاق واحد مختصر. لا تتظاهر بأنك طبيب. في غير ذلك اجعل reply سلسلة فارغة.',
   (isFirst ? 'هذه أول رسالة في المحادثة: إن كانت النية info فابدأ reply بـ «أنا المساعد الآلي لعيادة الدكتور مؤمن ديرانية».' : ''),
   'لا تكتب شيئًا قبل الكائن أو بعده.',
 ].join(NL);
@@ -425,26 +425,48 @@ function SM(ctx, state0, ai0, results) {
   const expecting = ['details_name', 'details_gender', 'confirm', 'type', 'day', 'time', 'alt', 'existing', 'cancel_confirm', 'hint'].includes(st.st);
   const looksLikeQuestion = /[؟?]/.test(text) || /^(شو|ما|ماهو|ما هو|كم|قديش|وين|متى|ليش|لماذا|هل|كيف|how|what|where|when)\\b/.test(tN) || tN.split(/\\s+/).length > 7;
   if (expecting && (intent === 'other' || intent === 'info') && !looksLikeQuestion) intent = 'booking';
+  let qAnswer = '';
+  let qIsTz = false;
+  if (looksLikeQuestion && !btn) {
+    if (/توقيت|time ?zone|اي وقت|بأي وقت|باي وقت|وقت الاردن|وقت الأردن|توقيتكم|توقيتك/.test(tN)) { qIsTz = true; qAnswer = 'tz'; }
+    else if (ai.reply) qAnswer = String(ai.reply).trim();
+  }
+  const tzAnswer = (S) => (st.type === 'remote' ? (((S && S.timezone_note_ar) || st.tz_note || 'الأوقات بتوقيتك المحلي') + '.') : 'الأوقات بتوقيت الأردن (العيادة في عمّان).');
+  const card = (prefix) => { const body = (prefix ? prefix + NL + NL : '') + (st.change ? 'تغيير موعدك إلى: ' : 'الموعد: ') + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + (st.first_name || '') + ' ' + (st.last_name || '') + NL + 'هل تؤكد؟'; return B(body, [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]); };
   if (btn === 'g:m') { st.gender = 'ذكر'; } else if (btn === 'g:f') { st.gender = 'أنثى'; }
+  if (!btn && (intent === 'mybooking' || ((intent === 'info' || intent === 'other' || intent === 'booking') && /(عندي|لدي|لديّ|في عندي|فيه عندي|معي)\\s*(موعد|حجز)|موعدي|حجزي|متي موعد|متى موعد|شو موعد|وقت موعد|اي ساعه موعد/.test(tN) && !ai.when_text && !/بدي|اريد|أريد|احجز|أحجز|حجزلي|احجزلي|ابغى|ابغي/.test(tN)))) intent = 'mybooking';
   if (intent === 'booking' && /الغ|ألغ|الغي|إلغاء|كنسل|cancel/.test(tN) && st.existing && !btn && st.st !== 'confirm') intent = 'cancel';
   if (intent === 'booking' && /غير|غيّر|بدل|بدّل|اجل|أجّل|ارجئ|change|reschedule|move/.test(tN) && st.existing && !btn && st.st !== 'confirm' && st.st !== 'time' && st.st !== 'alt') intent = 'change';
 
   if (intent === 'reset') return done(T('تم مسح محادثتنا السابقة بنجاح. يسعدنا خدمتك في أي وقت — ابدأ متى شئت بمحادثة جديدة. دمت بخير!'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null }, { intent: 'reset', reset: true });
   if (intent === 'medical') return done(T(intro('سؤالك وصل إلى الدكتور مؤمن وسيُجيبك عليه بنفسه، ويمكنك الاتصال به مباشرة على ' + PHONE_DOCTOR + '. وإن أحببت أحجز لك موعدًا للاستشارة في العيادة أو عن بُعد.')), {}, { intent: 'medical' });
   if (intent === 'administrative') return done(T(ai.reply || intro('للمواضيع الإدارية (الفواتير والتقارير والتأمين) يرجى التواصل مع موظفة الاستقبال على ' + PHONE_CLINIC + '.')), {}, { intent: 'administrative' });
-  if (intent === 'info' || intent === 'other') return done(T(ai.reply || intro('كيف يمكنني مساعدتك؟ أستطيع الإجابة عن أسئلتك حول العيادة والعمليات، وحجز موعد لك هنا مباشرة.')), {}, { intent: intent === 'info' ? 'info' : 'info' });
+  if (intent === 'info' || intent === 'other') {
+    const inFlow = ['type', 'day', 'time', 'alt', 'hint', 'details_name', 'details_gender', 'confirm'].includes(st.st);
+    if (inFlow && looksLikeQuestion) {
+      let answer = ai.reply || '';
+      if (/توقيت|time ?zone|اي وقت|بأي وقت|باي وقت|وقت الاردن|وقت الأردن|توقيتكم/.test(tN)) answer = st.type === 'remote' ? ((st.tz_note || 'الأوقات بتوقيتك المحلي') + '. ') : 'الأوقات بتوقيت الأردن (العيادة في عمّان). ';
+      if (st.st === 'confirm' && st.slot) { return done(B(answer + NL + 'الموعد: ' + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + (st.first_name || '') + ' ' + (st.last_name || '') + NL + 'هل تؤكد؟', [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]), {}, { intent: 'info' }); }
+      return done(T((answer || 'لم أفهم سؤالك تمامًا.') + NL + 'ولنكمل الحجز: اكتب اليوم والوقت الذي يناسبك أو اختر من القائمة أعلاه.'), {}, { intent: 'info' });
+    }
+    return done(T(ai.reply || intro('كيف يمكنني مساعدتك؟ أستطيع الإجابة عن أسئلتك حول العيادة والعمليات، وحجز موعد لك هنا مباشرة.')), {}, { intent: 'info' });
+  }
 
   // ---------------- booking / change / cancel ----------------
   if (ai.mood === 'frustrated' && !st.fallover_sent && st.st !== 'idle') return fallover('mood');
   if (st.st === 'fallover' && !btn && !ai.when_text && ai.answer !== 'yes') return done(T('للحجز بسرعة استخدم صفحة الحجز: ' + LINK + ' أو اتصل بالعيادة على ' + PHONE_CLINIC + '. وإن أردت المتابعة هنا اكتب اليوم والوقت الذي يناسبك.'), {}, { intent: 'booking' });
-  if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0 }, { intent: 'booking' });
-  if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0 }, { intent: 'booking' });
+  if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
+  if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
 
-  // existing booking knowledge, once per flow
-  if (!st.known_existing) {
+  // existing booking knowledge, once per flow (always fresh for a direct question about it)
+  if (!st.known_existing || intent === 'mybooking') {
     if (!R.bookings) return need({ action: 'bookings' });
     if (R.bookings.ok) { const b = (R.bookings.bookings || [])[0]; st.existing = b ? { uid: b.uid, when_ar: b.when_ar, type: b.type, type_ar: b.type_ar, start: b.start } : null; } else { st.tool_errors = (st.tool_errors || 0) + 1; }
     st.known_existing = true;
+  }
+  if (intent === 'mybooking') {
+    if (st.existing) return done(B('موعدك القائم: ' + st.existing.type_ar + ' ' + st.existing.when_ar + '.', [['chg', 'تغيير الموعد'], ['cxl', 'إلغاء الموعد'], ['keep', 'إبقاؤه']]), { st: 'existing' }, { intent: 'booking' });
+    return done(B(intro('لا يوجد لديك موعد قائم. هل تريد حجز موعد؟'), [['type:clinic', 'في العيادة'], ['type:remote', 'عن بُعد (فيديو)']]), { st: 'type', type: null }, { intent: 'booking' });
   }
 
   // cancel flow
@@ -452,7 +474,7 @@ function SM(ctx, state0, ai0, results) {
     if (!st.existing) return done(T('لا يوجد لديك موعد قائم لإلغائه. إن أردت الحجز اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle' }, { intent: 'booking' });
     if (btn === 'yes_cancel' || (st.st === 'cancel_confirm' && ai.answer === 'yes')) {
       if (!R.manage) return need({ action: 'cancel', uid: st.existing.uid });
-      if (R.manage.ok) { progress(); return done(T('تم إلغاء موعدك (' + st.existing.type_ar + ' ' + st.existing.when_ar + '). إن أردت موعدًا جديدًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', existing: null, slot: null, change: false }, { intent: 'booking' }); }
+      if (R.manage.ok) { progress(); return done(T('تم إلغاء موعدك (' + st.existing.type_ar + ' ' + st.existing.when_ar + '). إن أردت موعدًا جديدًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', existing: null, slot: null, change: false, type: null, half: null }, { intent: 'booking' }); }
       st.tool_errors = (st.tool_errors || 0) + 1;
       return done(T('تعذّر إلغاء الموعد الآن. يمكنك إلغاؤه من صفحة الحجز: ' + LINK + ' أو بالاتصال بالعيادة على ' + PHONE_CLINIC + '.'), { st: 'idle' }, { intent: 'booking' });
     }
@@ -475,6 +497,9 @@ function SM(ctx, state0, ai0, results) {
   if (!st.type && /بالعياده|بالعيادة|في العياده|في العيادة|عندكم|حضوري|clinic/.test(tN)) st.type = 'clinic';
   if (!st.type) { stall(); if (st.no_progress >= 3) return fallover('no_type'); return done(B(intro('أهلًا بك. هل تريد الموعد في العيادة أم استشارة عن بُعد بالفيديو؟'), [['type:clinic', 'في العيادة'], ['type:remote', 'عن بُعد (فيديو)']]), { st: 'type' }, { intent: 'booking' }); }
 
+  // a side question while a slot awaits confirmation: answer it, show the card again
+  if (st.st === 'confirm' && st.slot && qAnswer && !btn && ai.answer !== 'yes' && ai.answer !== 'no') return done(card(qIsTz ? tzAnswer(null) : qAnswer), {}, { intent: 'info' });
+  if (['day', 'time', 'alt', 'details_name', 'details_gender', 'type'].includes(st.st) && qAnswer && !btn && !ai.when_text && !ai.first_name && !ai.gender) return done(T((qIsTz ? tzAnswer(null) : qAnswer) + NL + NL + 'ولنكمل الحجز: ' + (st.st === 'details_name' ? 'ما اسمك الأول واسم عائلتك؟' : (st.st === 'details_gender' ? 'ذكر أم أنثى؟' : (st.st === 'type' ? 'في العيادة أم عن بُعد؟' : 'اكتب اليوم والوقت الذي يناسبك أو اختر من القائمة أعلاه.')))), {}, { intent: 'info' });
   // what the patient points at
   let pick = '', from = '', to = '', hint = '';
   if (btn.indexOf('slot:') === 0 || btn.indexOf('alt:') === 0) { const parts = btn.split(':'); if (parts[1] === 'clinic' || parts[1] === 'remote') { st.type = parts[1]; pick = parts.slice(2).join(':'); } else pick = parts.slice(1).join(':'); }
@@ -490,12 +515,12 @@ function SM(ctx, state0, ai0, results) {
   if (st.st === 'confirm' && (btn === 'yes' || (ai.answer === 'yes' && !pick) || /^(نعم|اي|ايوه|ايوا|اه|اكيد|تمام|موافق|اوك|ok|yes|صح|ماشي|اكد|أكد|أؤكد|اؤكد|ثبت|ثبّت|خلص|احجز)/.test(tN)) && st.slot) {
     if (st.change && st.existing) {
       if (!R.manage) return need({ action: 'reschedule', uid: st.existing.uid, start_iso: st.slot.s });
-      if (R.manage.ok) { progress(); return done(T('تم تغيير موعدك إلى ' + st.slot.label_ar + ' الساعة ' + st.slot.t + ' (' + typeAr(st.type) + '). ستصلك رسالة تأكيد على واتساب خلال لحظات.'), { st: 'idle', change: false, slot: null, existing: Object.assign({}, st.existing, { when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, start: st.slot.s, uid: R.manage.uid || st.existing.uid }) }, { intent: 'booking', booked: true }); }
+      if (R.manage.ok) { progress(); return done(T('تم تغيير موعدك إلى ' + st.slot.label_ar + ' الساعة ' + st.slot.t + ' (' + typeAr(st.type) + '). ستصلك رسالة تأكيد على واتساب خلال لحظات.'), { st: 'idle', change: false, slot: null, type: null, half: null, existing: Object.assign({}, st.existing, { when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, start: st.slot.s, uid: R.manage.uid || st.existing.uid }) }, { intent: 'booking', booked: true }); }
       st.tool_errors = (st.tool_errors || 0) + 1;
       return done(T('تعذّر تغيير الموعد الآن. يمكنك تغييره من صفحة الحجز: ' + LINK + ' أو بالاتصال بالعيادة على ' + PHONE_CLINIC + '.'), { st: 'idle', change: false }, { intent: 'booking' });
     }
     if (!R.book) return need({ action: 'book', start_iso: st.slot.s, first_name: st.first_name, last_name: st.last_name, gender: st.gender, notes: st.notes || '' });
-    if (R.book.ok) { progress(); return done(T('تم تثبيت الموعد: ' + typeAr(st.type) + '، ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '، باسم ' + st.first_name + ' ' + st.last_name + '. ستصلك رسالة تأكيد على واتساب خلال لحظات. لتغيير الموعد أو إلغائه اكتب لي هنا أو استخدم ' + LINK), { st: 'idle', slot: null, existing: { uid: R.book.uid, when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, type: st.type, type_ar: typeAr(st.type), start: st.slot.s } }, { intent: 'booking', booked: true }); }
+    if (R.book.ok) { progress(); return done(T('تم تثبيت الموعد: ' + typeAr(st.type) + '، ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '، باسم ' + st.first_name + ' ' + st.last_name + '. ستصلك رسالة تأكيد على واتساب خلال لحظات. لتغيير الموعد أو إلغائه اكتب لي هنا أو استخدم ' + LINK), { st: 'idle', slot: null, type: null, half: null, existing: { uid: R.book.uid, when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, type: st.type, type_ar: typeAr(st.type), start: st.slot.s } }, { intent: 'booking', booked: true }); }
     st.tool_errors = (st.tool_errors || 0) + 1;
     if (R.book.error === 'existing_booking') return done(B('لديك موعد قائم بالفعل: ' + (R.book.existing ? R.book.existing.type_ar + ' ' + R.book.existing.when_ar : '') + '. ماذا تريد؟', [['chg', 'تغيير الموعد'], ['cxl', 'إلغاء الموعد'], ['keep', 'إبقاؤه']]), { st: 'existing', existing: R.book.existing ? { uid: R.book.existing.uid, when_ar: R.book.existing.when_ar, type_ar: R.book.existing.type_ar, type: st.type } : st.existing, slot: null }, { intent: 'booking' });
     if (R.book.error === 'slot_unavailable') { st.slot = null; pick = ''; from = ''; to = ''; return done(T('للأسف هذا الموعد حُجز للتو. اكتب لي يومًا ووقتًا آخر، أو اختر من القائمة التالية.'), { st: 'day', slot: null }, { intent: 'booking' }); }
@@ -537,14 +562,15 @@ function SM(ctx, state0, ai0, results) {
   if (S.needs_hint) { stall(); if (st.no_progress >= 3) return fallover('no_hint'); return done(T(S.question_ar), { st: 'hint' }, { intent: 'booking' }); }
   if (!S.ok) { st.tool_errors = (st.tool_errors || 0) + 1; if (st.tool_errors >= 2) return fallover('slots_failed'); return done(T('تعذّر قراءة تقويم العيادة الآن. حاول بعد قليل، أو احجز من ' + LINK + '.'), {}, { intent: 'booking' }); }
   if (S.timezone) st.tz = S.timezone;
+  if (S.timezone_note_ar) st.tz_note = S.timezone_note_ar;
   st.hint_pending = false;
   if (S.pick && S.pick.found) {
     st.slot = { s: S.pick.s, t: S.pick.t, label_ar: S.pick.label_ar, date: S.pick.date };
     progress();
-    if (!st.first_name || !st.last_name) return done(T((S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
-    if (!st.gender) return done(B('الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
-    const body = (st.change ? 'تغيير موعدك إلى: ' : 'الموعد: ') + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + st.first_name + ' ' + st.last_name + NL + 'هل تؤكد؟';
-    return done(B(body, [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]), { st: 'confirm' }, { intent: 'booking' });
+    const pre = qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) + NL + NL : '';
+    if (!st.first_name || !st.last_name) return done(T(pre + (S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
+    if (!st.gender) return done(B(pre + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
+    return done(card(qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) : ''), { st: 'confirm' }, { intent: 'booking' });
   }
   if (S.pick && !S.pick.found) {
     const near = (S.pick.nearest || []).slice(0, 8);
@@ -708,26 +734,48 @@ function SM(ctx, state0, ai0, results) {
   const expecting = ['details_name', 'details_gender', 'confirm', 'type', 'day', 'time', 'alt', 'existing', 'cancel_confirm', 'hint'].includes(st.st);
   const looksLikeQuestion = /[؟?]/.test(text) || /^(شو|ما|ماهو|ما هو|كم|قديش|وين|متى|ليش|لماذا|هل|كيف|how|what|where|when)\\b/.test(tN) || tN.split(/\\s+/).length > 7;
   if (expecting && (intent === 'other' || intent === 'info') && !looksLikeQuestion) intent = 'booking';
+  let qAnswer = '';
+  let qIsTz = false;
+  if (looksLikeQuestion && !btn) {
+    if (/توقيت|time ?zone|اي وقت|بأي وقت|باي وقت|وقت الاردن|وقت الأردن|توقيتكم|توقيتك/.test(tN)) { qIsTz = true; qAnswer = 'tz'; }
+    else if (ai.reply) qAnswer = String(ai.reply).trim();
+  }
+  const tzAnswer = (S) => (st.type === 'remote' ? (((S && S.timezone_note_ar) || st.tz_note || 'الأوقات بتوقيتك المحلي') + '.') : 'الأوقات بتوقيت الأردن (العيادة في عمّان).');
+  const card = (prefix) => { const body = (prefix ? prefix + NL + NL : '') + (st.change ? 'تغيير موعدك إلى: ' : 'الموعد: ') + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + (st.first_name || '') + ' ' + (st.last_name || '') + NL + 'هل تؤكد؟'; return B(body, [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]); };
   if (btn === 'g:m') { st.gender = 'ذكر'; } else if (btn === 'g:f') { st.gender = 'أنثى'; }
+  if (!btn && (intent === 'mybooking' || ((intent === 'info' || intent === 'other' || intent === 'booking') && /(عندي|لدي|لديّ|في عندي|فيه عندي|معي)\\s*(موعد|حجز)|موعدي|حجزي|متي موعد|متى موعد|شو موعد|وقت موعد|اي ساعه موعد/.test(tN) && !ai.when_text && !/بدي|اريد|أريد|احجز|أحجز|حجزلي|احجزلي|ابغى|ابغي/.test(tN)))) intent = 'mybooking';
   if (intent === 'booking' && /الغ|ألغ|الغي|إلغاء|كنسل|cancel/.test(tN) && st.existing && !btn && st.st !== 'confirm') intent = 'cancel';
   if (intent === 'booking' && /غير|غيّر|بدل|بدّل|اجل|أجّل|ارجئ|change|reschedule|move/.test(tN) && st.existing && !btn && st.st !== 'confirm' && st.st !== 'time' && st.st !== 'alt') intent = 'change';
 
   if (intent === 'reset') return done(T('تم مسح محادثتنا السابقة بنجاح. يسعدنا خدمتك في أي وقت — ابدأ متى شئت بمحادثة جديدة. دمت بخير!'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null }, { intent: 'reset', reset: true });
   if (intent === 'medical') return done(T(intro('سؤالك وصل إلى الدكتور مؤمن وسيُجيبك عليه بنفسه، ويمكنك الاتصال به مباشرة على ' + PHONE_DOCTOR + '. وإن أحببت أحجز لك موعدًا للاستشارة في العيادة أو عن بُعد.')), {}, { intent: 'medical' });
   if (intent === 'administrative') return done(T(ai.reply || intro('للمواضيع الإدارية (الفواتير والتقارير والتأمين) يرجى التواصل مع موظفة الاستقبال على ' + PHONE_CLINIC + '.')), {}, { intent: 'administrative' });
-  if (intent === 'info' || intent === 'other') return done(T(ai.reply || intro('كيف يمكنني مساعدتك؟ أستطيع الإجابة عن أسئلتك حول العيادة والعمليات، وحجز موعد لك هنا مباشرة.')), {}, { intent: intent === 'info' ? 'info' : 'info' });
+  if (intent === 'info' || intent === 'other') {
+    const inFlow = ['type', 'day', 'time', 'alt', 'hint', 'details_name', 'details_gender', 'confirm'].includes(st.st);
+    if (inFlow && looksLikeQuestion) {
+      let answer = ai.reply || '';
+      if (/توقيت|time ?zone|اي وقت|بأي وقت|باي وقت|وقت الاردن|وقت الأردن|توقيتكم/.test(tN)) answer = st.type === 'remote' ? ((st.tz_note || 'الأوقات بتوقيتك المحلي') + '. ') : 'الأوقات بتوقيت الأردن (العيادة في عمّان). ';
+      if (st.st === 'confirm' && st.slot) { return done(B(answer + NL + 'الموعد: ' + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + (st.first_name || '') + ' ' + (st.last_name || '') + NL + 'هل تؤكد؟', [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]), {}, { intent: 'info' }); }
+      return done(T((answer || 'لم أفهم سؤالك تمامًا.') + NL + 'ولنكمل الحجز: اكتب اليوم والوقت الذي يناسبك أو اختر من القائمة أعلاه.'), {}, { intent: 'info' });
+    }
+    return done(T(ai.reply || intro('كيف يمكنني مساعدتك؟ أستطيع الإجابة عن أسئلتك حول العيادة والعمليات، وحجز موعد لك هنا مباشرة.')), {}, { intent: 'info' });
+  }
 
   // ---------------- booking / change / cancel ----------------
   if (ai.mood === 'frustrated' && !st.fallover_sent && st.st !== 'idle') return fallover('mood');
   if (st.st === 'fallover' && !btn && !ai.when_text && ai.answer !== 'yes') return done(T('للحجز بسرعة استخدم صفحة الحجز: ' + LINK + ' أو اتصل بالعيادة على ' + PHONE_CLINIC + '. وإن أردت المتابعة هنا اكتب اليوم والوقت الذي يناسبك.'), {}, { intent: 'booking' });
-  if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0 }, { intent: 'booking' });
-  if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0 }, { intent: 'booking' });
+  if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
+  if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
 
-  // existing booking knowledge, once per flow
-  if (!st.known_existing) {
+  // existing booking knowledge, once per flow (always fresh for a direct question about it)
+  if (!st.known_existing || intent === 'mybooking') {
     if (!R.bookings) return need({ action: 'bookings' });
     if (R.bookings.ok) { const b = (R.bookings.bookings || [])[0]; st.existing = b ? { uid: b.uid, when_ar: b.when_ar, type: b.type, type_ar: b.type_ar, start: b.start } : null; } else { st.tool_errors = (st.tool_errors || 0) + 1; }
     st.known_existing = true;
+  }
+  if (intent === 'mybooking') {
+    if (st.existing) return done(B('موعدك القائم: ' + st.existing.type_ar + ' ' + st.existing.when_ar + '.', [['chg', 'تغيير الموعد'], ['cxl', 'إلغاء الموعد'], ['keep', 'إبقاؤه']]), { st: 'existing' }, { intent: 'booking' });
+    return done(B(intro('لا يوجد لديك موعد قائم. هل تريد حجز موعد؟'), [['type:clinic', 'في العيادة'], ['type:remote', 'عن بُعد (فيديو)']]), { st: 'type', type: null }, { intent: 'booking' });
   }
 
   // cancel flow
@@ -735,7 +783,7 @@ function SM(ctx, state0, ai0, results) {
     if (!st.existing) return done(T('لا يوجد لديك موعد قائم لإلغائه. إن أردت الحجز اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle' }, { intent: 'booking' });
     if (btn === 'yes_cancel' || (st.st === 'cancel_confirm' && ai.answer === 'yes')) {
       if (!R.manage) return need({ action: 'cancel', uid: st.existing.uid });
-      if (R.manage.ok) { progress(); return done(T('تم إلغاء موعدك (' + st.existing.type_ar + ' ' + st.existing.when_ar + '). إن أردت موعدًا جديدًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', existing: null, slot: null, change: false }, { intent: 'booking' }); }
+      if (R.manage.ok) { progress(); return done(T('تم إلغاء موعدك (' + st.existing.type_ar + ' ' + st.existing.when_ar + '). إن أردت موعدًا جديدًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', existing: null, slot: null, change: false, type: null, half: null }, { intent: 'booking' }); }
       st.tool_errors = (st.tool_errors || 0) + 1;
       return done(T('تعذّر إلغاء الموعد الآن. يمكنك إلغاؤه من صفحة الحجز: ' + LINK + ' أو بالاتصال بالعيادة على ' + PHONE_CLINIC + '.'), { st: 'idle' }, { intent: 'booking' });
     }
@@ -758,6 +806,9 @@ function SM(ctx, state0, ai0, results) {
   if (!st.type && /بالعياده|بالعيادة|في العياده|في العيادة|عندكم|حضوري|clinic/.test(tN)) st.type = 'clinic';
   if (!st.type) { stall(); if (st.no_progress >= 3) return fallover('no_type'); return done(B(intro('أهلًا بك. هل تريد الموعد في العيادة أم استشارة عن بُعد بالفيديو؟'), [['type:clinic', 'في العيادة'], ['type:remote', 'عن بُعد (فيديو)']]), { st: 'type' }, { intent: 'booking' }); }
 
+  // a side question while a slot awaits confirmation: answer it, show the card again
+  if (st.st === 'confirm' && st.slot && qAnswer && !btn && ai.answer !== 'yes' && ai.answer !== 'no') return done(card(qIsTz ? tzAnswer(null) : qAnswer), {}, { intent: 'info' });
+  if (['day', 'time', 'alt', 'details_name', 'details_gender', 'type'].includes(st.st) && qAnswer && !btn && !ai.when_text && !ai.first_name && !ai.gender) return done(T((qIsTz ? tzAnswer(null) : qAnswer) + NL + NL + 'ولنكمل الحجز: ' + (st.st === 'details_name' ? 'ما اسمك الأول واسم عائلتك؟' : (st.st === 'details_gender' ? 'ذكر أم أنثى؟' : (st.st === 'type' ? 'في العيادة أم عن بُعد؟' : 'اكتب اليوم والوقت الذي يناسبك أو اختر من القائمة أعلاه.')))), {}, { intent: 'info' });
   // what the patient points at
   let pick = '', from = '', to = '', hint = '';
   if (btn.indexOf('slot:') === 0 || btn.indexOf('alt:') === 0) { const parts = btn.split(':'); if (parts[1] === 'clinic' || parts[1] === 'remote') { st.type = parts[1]; pick = parts.slice(2).join(':'); } else pick = parts.slice(1).join(':'); }
@@ -773,12 +824,12 @@ function SM(ctx, state0, ai0, results) {
   if (st.st === 'confirm' && (btn === 'yes' || (ai.answer === 'yes' && !pick) || /^(نعم|اي|ايوه|ايوا|اه|اكيد|تمام|موافق|اوك|ok|yes|صح|ماشي|اكد|أكد|أؤكد|اؤكد|ثبت|ثبّت|خلص|احجز)/.test(tN)) && st.slot) {
     if (st.change && st.existing) {
       if (!R.manage) return need({ action: 'reschedule', uid: st.existing.uid, start_iso: st.slot.s });
-      if (R.manage.ok) { progress(); return done(T('تم تغيير موعدك إلى ' + st.slot.label_ar + ' الساعة ' + st.slot.t + ' (' + typeAr(st.type) + '). ستصلك رسالة تأكيد على واتساب خلال لحظات.'), { st: 'idle', change: false, slot: null, existing: Object.assign({}, st.existing, { when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, start: st.slot.s, uid: R.manage.uid || st.existing.uid }) }, { intent: 'booking', booked: true }); }
+      if (R.manage.ok) { progress(); return done(T('تم تغيير موعدك إلى ' + st.slot.label_ar + ' الساعة ' + st.slot.t + ' (' + typeAr(st.type) + '). ستصلك رسالة تأكيد على واتساب خلال لحظات.'), { st: 'idle', change: false, slot: null, type: null, half: null, existing: Object.assign({}, st.existing, { when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, start: st.slot.s, uid: R.manage.uid || st.existing.uid }) }, { intent: 'booking', booked: true }); }
       st.tool_errors = (st.tool_errors || 0) + 1;
       return done(T('تعذّر تغيير الموعد الآن. يمكنك تغييره من صفحة الحجز: ' + LINK + ' أو بالاتصال بالعيادة على ' + PHONE_CLINIC + '.'), { st: 'idle', change: false }, { intent: 'booking' });
     }
     if (!R.book) return need({ action: 'book', start_iso: st.slot.s, first_name: st.first_name, last_name: st.last_name, gender: st.gender, notes: st.notes || '' });
-    if (R.book.ok) { progress(); return done(T('تم تثبيت الموعد: ' + typeAr(st.type) + '، ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '، باسم ' + st.first_name + ' ' + st.last_name + '. ستصلك رسالة تأكيد على واتساب خلال لحظات. لتغيير الموعد أو إلغائه اكتب لي هنا أو استخدم ' + LINK), { st: 'idle', slot: null, existing: { uid: R.book.uid, when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, type: st.type, type_ar: typeAr(st.type), start: st.slot.s } }, { intent: 'booking', booked: true }); }
+    if (R.book.ok) { progress(); return done(T('تم تثبيت الموعد: ' + typeAr(st.type) + '، ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '، باسم ' + st.first_name + ' ' + st.last_name + '. ستصلك رسالة تأكيد على واتساب خلال لحظات. لتغيير الموعد أو إلغائه اكتب لي هنا أو استخدم ' + LINK), { st: 'idle', slot: null, type: null, half: null, existing: { uid: R.book.uid, when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, type: st.type, type_ar: typeAr(st.type), start: st.slot.s } }, { intent: 'booking', booked: true }); }
     st.tool_errors = (st.tool_errors || 0) + 1;
     if (R.book.error === 'existing_booking') return done(B('لديك موعد قائم بالفعل: ' + (R.book.existing ? R.book.existing.type_ar + ' ' + R.book.existing.when_ar : '') + '. ماذا تريد؟', [['chg', 'تغيير الموعد'], ['cxl', 'إلغاء الموعد'], ['keep', 'إبقاؤه']]), { st: 'existing', existing: R.book.existing ? { uid: R.book.existing.uid, when_ar: R.book.existing.when_ar, type_ar: R.book.existing.type_ar, type: st.type } : st.existing, slot: null }, { intent: 'booking' });
     if (R.book.error === 'slot_unavailable') { st.slot = null; pick = ''; from = ''; to = ''; return done(T('للأسف هذا الموعد حُجز للتو. اكتب لي يومًا ووقتًا آخر، أو اختر من القائمة التالية.'), { st: 'day', slot: null }, { intent: 'booking' }); }
@@ -820,14 +871,15 @@ function SM(ctx, state0, ai0, results) {
   if (S.needs_hint) { stall(); if (st.no_progress >= 3) return fallover('no_hint'); return done(T(S.question_ar), { st: 'hint' }, { intent: 'booking' }); }
   if (!S.ok) { st.tool_errors = (st.tool_errors || 0) + 1; if (st.tool_errors >= 2) return fallover('slots_failed'); return done(T('تعذّر قراءة تقويم العيادة الآن. حاول بعد قليل، أو احجز من ' + LINK + '.'), {}, { intent: 'booking' }); }
   if (S.timezone) st.tz = S.timezone;
+  if (S.timezone_note_ar) st.tz_note = S.timezone_note_ar;
   st.hint_pending = false;
   if (S.pick && S.pick.found) {
     st.slot = { s: S.pick.s, t: S.pick.t, label_ar: S.pick.label_ar, date: S.pick.date };
     progress();
-    if (!st.first_name || !st.last_name) return done(T((S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
-    if (!st.gender) return done(B('الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
-    const body = (st.change ? 'تغيير موعدك إلى: ' : 'الموعد: ') + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + st.first_name + ' ' + st.last_name + NL + 'هل تؤكد؟';
-    return done(B(body, [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]), { st: 'confirm' }, { intent: 'booking' });
+    const pre = qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) + NL + NL : '';
+    if (!st.first_name || !st.last_name) return done(T(pre + (S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
+    if (!st.gender) return done(B(pre + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
+    return done(card(qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) : ''), { st: 'confirm' }, { intent: 'booking' });
   }
   if (S.pick && !S.pick.found) {
     const near = (S.pick.nearest || []).slice(0, 8);
@@ -991,26 +1043,48 @@ function SM(ctx, state0, ai0, results) {
   const expecting = ['details_name', 'details_gender', 'confirm', 'type', 'day', 'time', 'alt', 'existing', 'cancel_confirm', 'hint'].includes(st.st);
   const looksLikeQuestion = /[؟?]/.test(text) || /^(شو|ما|ماهو|ما هو|كم|قديش|وين|متى|ليش|لماذا|هل|كيف|how|what|where|when)\\b/.test(tN) || tN.split(/\\s+/).length > 7;
   if (expecting && (intent === 'other' || intent === 'info') && !looksLikeQuestion) intent = 'booking';
+  let qAnswer = '';
+  let qIsTz = false;
+  if (looksLikeQuestion && !btn) {
+    if (/توقيت|time ?zone|اي وقت|بأي وقت|باي وقت|وقت الاردن|وقت الأردن|توقيتكم|توقيتك/.test(tN)) { qIsTz = true; qAnswer = 'tz'; }
+    else if (ai.reply) qAnswer = String(ai.reply).trim();
+  }
+  const tzAnswer = (S) => (st.type === 'remote' ? (((S && S.timezone_note_ar) || st.tz_note || 'الأوقات بتوقيتك المحلي') + '.') : 'الأوقات بتوقيت الأردن (العيادة في عمّان).');
+  const card = (prefix) => { const body = (prefix ? prefix + NL + NL : '') + (st.change ? 'تغيير موعدك إلى: ' : 'الموعد: ') + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + (st.first_name || '') + ' ' + (st.last_name || '') + NL + 'هل تؤكد؟'; return B(body, [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]); };
   if (btn === 'g:m') { st.gender = 'ذكر'; } else if (btn === 'g:f') { st.gender = 'أنثى'; }
+  if (!btn && (intent === 'mybooking' || ((intent === 'info' || intent === 'other' || intent === 'booking') && /(عندي|لدي|لديّ|في عندي|فيه عندي|معي)\\s*(موعد|حجز)|موعدي|حجزي|متي موعد|متى موعد|شو موعد|وقت موعد|اي ساعه موعد/.test(tN) && !ai.when_text && !/بدي|اريد|أريد|احجز|أحجز|حجزلي|احجزلي|ابغى|ابغي/.test(tN)))) intent = 'mybooking';
   if (intent === 'booking' && /الغ|ألغ|الغي|إلغاء|كنسل|cancel/.test(tN) && st.existing && !btn && st.st !== 'confirm') intent = 'cancel';
   if (intent === 'booking' && /غير|غيّر|بدل|بدّل|اجل|أجّل|ارجئ|change|reschedule|move/.test(tN) && st.existing && !btn && st.st !== 'confirm' && st.st !== 'time' && st.st !== 'alt') intent = 'change';
 
   if (intent === 'reset') return done(T('تم مسح محادثتنا السابقة بنجاح. يسعدنا خدمتك في أي وقت — ابدأ متى شئت بمحادثة جديدة. دمت بخير!'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null }, { intent: 'reset', reset: true });
   if (intent === 'medical') return done(T(intro('سؤالك وصل إلى الدكتور مؤمن وسيُجيبك عليه بنفسه، ويمكنك الاتصال به مباشرة على ' + PHONE_DOCTOR + '. وإن أحببت أحجز لك موعدًا للاستشارة في العيادة أو عن بُعد.')), {}, { intent: 'medical' });
   if (intent === 'administrative') return done(T(ai.reply || intro('للمواضيع الإدارية (الفواتير والتقارير والتأمين) يرجى التواصل مع موظفة الاستقبال على ' + PHONE_CLINIC + '.')), {}, { intent: 'administrative' });
-  if (intent === 'info' || intent === 'other') return done(T(ai.reply || intro('كيف يمكنني مساعدتك؟ أستطيع الإجابة عن أسئلتك حول العيادة والعمليات، وحجز موعد لك هنا مباشرة.')), {}, { intent: intent === 'info' ? 'info' : 'info' });
+  if (intent === 'info' || intent === 'other') {
+    const inFlow = ['type', 'day', 'time', 'alt', 'hint', 'details_name', 'details_gender', 'confirm'].includes(st.st);
+    if (inFlow && looksLikeQuestion) {
+      let answer = ai.reply || '';
+      if (/توقيت|time ?zone|اي وقت|بأي وقت|باي وقت|وقت الاردن|وقت الأردن|توقيتكم/.test(tN)) answer = st.type === 'remote' ? ((st.tz_note || 'الأوقات بتوقيتك المحلي') + '. ') : 'الأوقات بتوقيت الأردن (العيادة في عمّان). ';
+      if (st.st === 'confirm' && st.slot) { return done(B(answer + NL + 'الموعد: ' + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + (st.first_name || '') + ' ' + (st.last_name || '') + NL + 'هل تؤكد؟', [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]), {}, { intent: 'info' }); }
+      return done(T((answer || 'لم أفهم سؤالك تمامًا.') + NL + 'ولنكمل الحجز: اكتب اليوم والوقت الذي يناسبك أو اختر من القائمة أعلاه.'), {}, { intent: 'info' });
+    }
+    return done(T(ai.reply || intro('كيف يمكنني مساعدتك؟ أستطيع الإجابة عن أسئلتك حول العيادة والعمليات، وحجز موعد لك هنا مباشرة.')), {}, { intent: 'info' });
+  }
 
   // ---------------- booking / change / cancel ----------------
   if (ai.mood === 'frustrated' && !st.fallover_sent && st.st !== 'idle') return fallover('mood');
   if (st.st === 'fallover' && !btn && !ai.when_text && ai.answer !== 'yes') return done(T('للحجز بسرعة استخدم صفحة الحجز: ' + LINK + ' أو اتصل بالعيادة على ' + PHONE_CLINIC + '. وإن أردت المتابعة هنا اكتب اليوم والوقت الذي يناسبك.'), {}, { intent: 'booking' });
-  if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0 }, { intent: 'booking' });
-  if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0 }, { intent: 'booking' });
+  if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
+  if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
 
-  // existing booking knowledge, once per flow
-  if (!st.known_existing) {
+  // existing booking knowledge, once per flow (always fresh for a direct question about it)
+  if (!st.known_existing || intent === 'mybooking') {
     if (!R.bookings) return need({ action: 'bookings' });
     if (R.bookings.ok) { const b = (R.bookings.bookings || [])[0]; st.existing = b ? { uid: b.uid, when_ar: b.when_ar, type: b.type, type_ar: b.type_ar, start: b.start } : null; } else { st.tool_errors = (st.tool_errors || 0) + 1; }
     st.known_existing = true;
+  }
+  if (intent === 'mybooking') {
+    if (st.existing) return done(B('موعدك القائم: ' + st.existing.type_ar + ' ' + st.existing.when_ar + '.', [['chg', 'تغيير الموعد'], ['cxl', 'إلغاء الموعد'], ['keep', 'إبقاؤه']]), { st: 'existing' }, { intent: 'booking' });
+    return done(B(intro('لا يوجد لديك موعد قائم. هل تريد حجز موعد؟'), [['type:clinic', 'في العيادة'], ['type:remote', 'عن بُعد (فيديو)']]), { st: 'type', type: null }, { intent: 'booking' });
   }
 
   // cancel flow
@@ -1018,7 +1092,7 @@ function SM(ctx, state0, ai0, results) {
     if (!st.existing) return done(T('لا يوجد لديك موعد قائم لإلغائه. إن أردت الحجز اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle' }, { intent: 'booking' });
     if (btn === 'yes_cancel' || (st.st === 'cancel_confirm' && ai.answer === 'yes')) {
       if (!R.manage) return need({ action: 'cancel', uid: st.existing.uid });
-      if (R.manage.ok) { progress(); return done(T('تم إلغاء موعدك (' + st.existing.type_ar + ' ' + st.existing.when_ar + '). إن أردت موعدًا جديدًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', existing: null, slot: null, change: false }, { intent: 'booking' }); }
+      if (R.manage.ok) { progress(); return done(T('تم إلغاء موعدك (' + st.existing.type_ar + ' ' + st.existing.when_ar + '). إن أردت موعدًا جديدًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', existing: null, slot: null, change: false, type: null, half: null }, { intent: 'booking' }); }
       st.tool_errors = (st.tool_errors || 0) + 1;
       return done(T('تعذّر إلغاء الموعد الآن. يمكنك إلغاؤه من صفحة الحجز: ' + LINK + ' أو بالاتصال بالعيادة على ' + PHONE_CLINIC + '.'), { st: 'idle' }, { intent: 'booking' });
     }
@@ -1041,6 +1115,9 @@ function SM(ctx, state0, ai0, results) {
   if (!st.type && /بالعياده|بالعيادة|في العياده|في العيادة|عندكم|حضوري|clinic/.test(tN)) st.type = 'clinic';
   if (!st.type) { stall(); if (st.no_progress >= 3) return fallover('no_type'); return done(B(intro('أهلًا بك. هل تريد الموعد في العيادة أم استشارة عن بُعد بالفيديو؟'), [['type:clinic', 'في العيادة'], ['type:remote', 'عن بُعد (فيديو)']]), { st: 'type' }, { intent: 'booking' }); }
 
+  // a side question while a slot awaits confirmation: answer it, show the card again
+  if (st.st === 'confirm' && st.slot && qAnswer && !btn && ai.answer !== 'yes' && ai.answer !== 'no') return done(card(qIsTz ? tzAnswer(null) : qAnswer), {}, { intent: 'info' });
+  if (['day', 'time', 'alt', 'details_name', 'details_gender', 'type'].includes(st.st) && qAnswer && !btn && !ai.when_text && !ai.first_name && !ai.gender) return done(T((qIsTz ? tzAnswer(null) : qAnswer) + NL + NL + 'ولنكمل الحجز: ' + (st.st === 'details_name' ? 'ما اسمك الأول واسم عائلتك؟' : (st.st === 'details_gender' ? 'ذكر أم أنثى؟' : (st.st === 'type' ? 'في العيادة أم عن بُعد؟' : 'اكتب اليوم والوقت الذي يناسبك أو اختر من القائمة أعلاه.')))), {}, { intent: 'info' });
   // what the patient points at
   let pick = '', from = '', to = '', hint = '';
   if (btn.indexOf('slot:') === 0 || btn.indexOf('alt:') === 0) { const parts = btn.split(':'); if (parts[1] === 'clinic' || parts[1] === 'remote') { st.type = parts[1]; pick = parts.slice(2).join(':'); } else pick = parts.slice(1).join(':'); }
@@ -1056,12 +1133,12 @@ function SM(ctx, state0, ai0, results) {
   if (st.st === 'confirm' && (btn === 'yes' || (ai.answer === 'yes' && !pick) || /^(نعم|اي|ايوه|ايوا|اه|اكيد|تمام|موافق|اوك|ok|yes|صح|ماشي|اكد|أكد|أؤكد|اؤكد|ثبت|ثبّت|خلص|احجز)/.test(tN)) && st.slot) {
     if (st.change && st.existing) {
       if (!R.manage) return need({ action: 'reschedule', uid: st.existing.uid, start_iso: st.slot.s });
-      if (R.manage.ok) { progress(); return done(T('تم تغيير موعدك إلى ' + st.slot.label_ar + ' الساعة ' + st.slot.t + ' (' + typeAr(st.type) + '). ستصلك رسالة تأكيد على واتساب خلال لحظات.'), { st: 'idle', change: false, slot: null, existing: Object.assign({}, st.existing, { when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, start: st.slot.s, uid: R.manage.uid || st.existing.uid }) }, { intent: 'booking', booked: true }); }
+      if (R.manage.ok) { progress(); return done(T('تم تغيير موعدك إلى ' + st.slot.label_ar + ' الساعة ' + st.slot.t + ' (' + typeAr(st.type) + '). ستصلك رسالة تأكيد على واتساب خلال لحظات.'), { st: 'idle', change: false, slot: null, type: null, half: null, existing: Object.assign({}, st.existing, { when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, start: st.slot.s, uid: R.manage.uid || st.existing.uid }) }, { intent: 'booking', booked: true }); }
       st.tool_errors = (st.tool_errors || 0) + 1;
       return done(T('تعذّر تغيير الموعد الآن. يمكنك تغييره من صفحة الحجز: ' + LINK + ' أو بالاتصال بالعيادة على ' + PHONE_CLINIC + '.'), { st: 'idle', change: false }, { intent: 'booking' });
     }
     if (!R.book) return need({ action: 'book', start_iso: st.slot.s, first_name: st.first_name, last_name: st.last_name, gender: st.gender, notes: st.notes || '' });
-    if (R.book.ok) { progress(); return done(T('تم تثبيت الموعد: ' + typeAr(st.type) + '، ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '، باسم ' + st.first_name + ' ' + st.last_name + '. ستصلك رسالة تأكيد على واتساب خلال لحظات. لتغيير الموعد أو إلغائه اكتب لي هنا أو استخدم ' + LINK), { st: 'idle', slot: null, existing: { uid: R.book.uid, when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, type: st.type, type_ar: typeAr(st.type), start: st.slot.s } }, { intent: 'booking', booked: true }); }
+    if (R.book.ok) { progress(); return done(T('تم تثبيت الموعد: ' + typeAr(st.type) + '، ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '، باسم ' + st.first_name + ' ' + st.last_name + '. ستصلك رسالة تأكيد على واتساب خلال لحظات. لتغيير الموعد أو إلغائه اكتب لي هنا أو استخدم ' + LINK), { st: 'idle', slot: null, type: null, half: null, existing: { uid: R.book.uid, when_ar: st.slot.label_ar + ' الساعة ' + st.slot.t, type: st.type, type_ar: typeAr(st.type), start: st.slot.s } }, { intent: 'booking', booked: true }); }
     st.tool_errors = (st.tool_errors || 0) + 1;
     if (R.book.error === 'existing_booking') return done(B('لديك موعد قائم بالفعل: ' + (R.book.existing ? R.book.existing.type_ar + ' ' + R.book.existing.when_ar : '') + '. ماذا تريد؟', [['chg', 'تغيير الموعد'], ['cxl', 'إلغاء الموعد'], ['keep', 'إبقاؤه']]), { st: 'existing', existing: R.book.existing ? { uid: R.book.existing.uid, when_ar: R.book.existing.when_ar, type_ar: R.book.existing.type_ar, type: st.type } : st.existing, slot: null }, { intent: 'booking' });
     if (R.book.error === 'slot_unavailable') { st.slot = null; pick = ''; from = ''; to = ''; return done(T('للأسف هذا الموعد حُجز للتو. اكتب لي يومًا ووقتًا آخر، أو اختر من القائمة التالية.'), { st: 'day', slot: null }, { intent: 'booking' }); }
@@ -1103,14 +1180,15 @@ function SM(ctx, state0, ai0, results) {
   if (S.needs_hint) { stall(); if (st.no_progress >= 3) return fallover('no_hint'); return done(T(S.question_ar), { st: 'hint' }, { intent: 'booking' }); }
   if (!S.ok) { st.tool_errors = (st.tool_errors || 0) + 1; if (st.tool_errors >= 2) return fallover('slots_failed'); return done(T('تعذّر قراءة تقويم العيادة الآن. حاول بعد قليل، أو احجز من ' + LINK + '.'), {}, { intent: 'booking' }); }
   if (S.timezone) st.tz = S.timezone;
+  if (S.timezone_note_ar) st.tz_note = S.timezone_note_ar;
   st.hint_pending = false;
   if (S.pick && S.pick.found) {
     st.slot = { s: S.pick.s, t: S.pick.t, label_ar: S.pick.label_ar, date: S.pick.date };
     progress();
-    if (!st.first_name || !st.last_name) return done(T((S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
-    if (!st.gender) return done(B('الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
-    const body = (st.change ? 'تغيير موعدك إلى: ' : 'الموعد: ') + typeAr(st.type) + NL + st.slot.label_ar + ' الساعة ' + st.slot.t + NL + 'باسم ' + st.first_name + ' ' + st.last_name + NL + 'هل تؤكد؟';
-    return done(B(body, [['yes', 'نعم، ثبّت الموعد'], ['other', 'وقت آخر'], ['cancelflow', 'إلغاء']]), { st: 'confirm' }, { intent: 'booking' });
+    const pre = qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) + NL + NL : '';
+    if (!st.first_name || !st.last_name) return done(T(pre + (S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
+    if (!st.gender) return done(B(pre + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
+    return done(card(qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) : ''), { st: 'confirm' }, { intent: 'booking' });
   }
   if (S.pick && !S.pick.found) {
     const near = (S.pick.nearest || []).slice(0, 8);
