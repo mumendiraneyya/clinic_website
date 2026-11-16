@@ -339,6 +339,13 @@ Sequence for the conversation or tools workflow: edit the `.sdk.js` → `validat
 - `.map()` and other real code in node config is a "security violation" — write arrays out literally.
 - Credentials: dedicated nodes resolve `newCredential('name')`; generic HTTP auth and anything that must never
   be dropped is bound as `{ id, name }` (ids: `select id,name,type from credentials_entity`).
+- The Telegram node parses text as **Markdown**: an unpaired `_`, `*`, `` ` `` or `[` in the message (e.g. a tool
+  name like `clinic_slots`) fails the node with *"Bad request … can't parse entities"* and fires the Error
+  Workflow — `Prepare Reply` strips those characters from `tools_used`. The staging copy cannot catch this (its
+  Telegram node is a no-op); the first live turn did.
+- Haiku guessed `type: remote` for a patient abroad who never asked for a video consultation (the stored zone
+  line in the prompt suggested it). The `type` field now defaults to `clinic` and its description forbids inferring
+  remote from the country; the prompt says the same.
 - **Staging**: `Dads Clinic-WhatsApp AI Conversation STAGING (silent)` (`dZ7IHZfGwgtILMs0`) is the same code
   with the WhatsApp send, Telegram log and doctor/assistant forwards replaced by no-ops; the harnesses
   `Dads Clinic-Conversation STAGING TEST` (`fdPzp0g05FSWWozG`) and `Dads Clinic-Booking Tools TEST`
