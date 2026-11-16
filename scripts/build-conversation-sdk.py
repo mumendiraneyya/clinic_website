@@ -199,7 +199,7 @@ function SM(ctx, state0, ai0, results) {
     st.slot = { s: S.pick.s, t: S.pick.t, label_ar: S.pick.label_ar, date: S.pick.date };
     progress();
     const pre = qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) + NL + NL : '';
-    if (!st.first_name || !st.last_name) return done(T(pre + (S.timezone_note_ar && st.type === 'remote' ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
+    if (!st.first_name || !st.last_name) return done(T(pre + (S.timezone_note_ar && st.type === 'remote' && !qIsTz ? S.timezone_note_ar + '. ' : '') + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
     if (!st.gender) return done(B(pre + 'الموعد متاح: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
     return done(card(qAnswer ? (qIsTz ? tzAnswer(S) : qAnswer) : ''), { st: 'confirm' }, { intent: 'booking' });
   }
