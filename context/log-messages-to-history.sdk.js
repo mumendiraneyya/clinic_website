@@ -2,7 +2,9 @@ import { workflow, node, trigger, expr } from '@n8n/workflow-sdk';
 
 // Reusable canonical logger: appends a batch of individual WhatsApp messages
 // (both voices, with their wamids) to a phone's chat_history blob, trimmed to
-// the last 40 messages. Every workflow that sends a WhatsApp message to a
+// the last 40 messages; entries with role 'meta' (e.g. wamid 'meta:timezone', the
+// patient's resolved time zone written by Dads Clinic-Booking Tools) are kept
+// outside the 40 and deduplicated by wamid. Every workflow that sends a WhatsApp message to a
 // patient calls this AFTER a successful send so the outbound message (and its
 // wamid) becomes part of the canonical, repliable conversation record.
 //
@@ -67,7 +69,10 @@ for (const m of incoming) {
   if (!m) continue;
   history.push({ wamid: String(m.wamid || ''), role: (m.role === 'assistant' ? 'assistant' : 'user'), text: String(m.text != null ? m.text : (m.content || '')), ts: m.ts || now });
 }
-const trimmed = history.slice(-40);
+const metas = {};
+for (const m of history) { if (m && m.role === 'meta' && m.wamid) metas[m.wamid] = m; }
+const rest = history.filter((m) => !(m && m.role === 'meta')).slice(-40);
+const trimmed = Object.values(metas).concat(rest);
 return [{ json: { phone: phone, history: JSON.stringify(trimmed) } }];`,
     },
     position: [-160, 0],
