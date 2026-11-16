@@ -11,6 +11,10 @@ const HIST_TABLE = { __rl: true, mode: 'list', value: 'gsAdL9PoCUSCk2aG', cached
 const KNOW_TABLE = { __rl: true, mode: 'list', value: 'k1r4PvN2Yws3AfmO', cachedResultName: 'clinic_knowledge' };
 const LOG_WF = { __rl: true, mode: 'list', value: '1wAcR92r1dWktqzH', cachedResultName: 'Dads Clinic-Log Messages to History' };
 const TOOLS_WF = { __rl: true, mode: 'list', value: 'IE2DmTy16BoXemgy', cachedResultName: 'Dads Clinic-Booking Tools' };
+// credentials bound by id (credentials_entity on CT 125): the MCP resolves names loosely and must never drop these on an update
+const CRED_WA = { id: 'pSEpLEFF6tgEyfPR', name: 'Dads Clinic-Whatsapp Business' };
+const CRED_TG = { id: 'G3qkAApd1olrkwCv', name: 'Dads Clinic-Appointments Bot' };
+const CRED_ANTHROPIC = { id: 'zo1al63VsFHgZc9I', name: 'Anthropic account' };
 
 const LOG_INPUT_SCHEMA = [
   { id: 'phone', displayName: 'phone', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
@@ -369,7 +373,7 @@ const claudeModel = languageModel({
       model: { __rl: true, mode: 'list', value: 'claude-haiku-4-5-20251001', cachedResultName: 'Claude Haiku 4.5' },
       options: { temperature: 0.3 },
     },
-    credentials: { anthropicApi: newCredential('Anthropic account') },
+    credentials: { anthropicApi: CRED_ANTHROPIC },
     position: [1160, 360],
   },
 });
@@ -578,7 +582,7 @@ const sendWhatsApp = node({
       textBody: expr("{{ $('Prepare Reply').first().json.reply }}"),
       additionalFields: {},
     },
-    credentials: { whatsAppApi: newCredential('WhatsApp account') },
+    credentials: { whatsAppApi: CRED_WA },
     position: [1820, 120],
   },
   output: [{ messaging_product: 'whatsapp', messages: [{ id: 'wamid.XYZ' }] }],
@@ -638,7 +642,7 @@ const logTelegram = node({
       text: expr("واتساب من {{ $('Prepare Reply').first().json.phone }}:\n{{ $('Claim & Assemble').first().json.assembledText }}\n\nالتصنيف: {{ $('Prepare Reply').first().json.intent }}\nالرد: {{ $('Prepare Reply').first().json.reply }}\n\nالأدوات: {{ $('Prepare Reply').first().json.tools_used }}"),
       additionalFields: { appendAttribution: false },
     },
-    credentials: { telegramApi: newCredential('Telegram account') },
+    credentials: { telegramApi: CRED_TG },
     position: [2480, 120],
   },
   output: [{ ok: true }],
@@ -726,7 +730,7 @@ const sendToDoctor = node({
       text: expr("رسالة طبية من الرقم {{ $('Prepare Reply').first().json.phone }}:\n{{ $('Claim & Assemble').first().json.assembledText }}"),
       additionalFields: { appendAttribution: false },
     },
-    credentials: { telegramApi: newCredential('Telegram account') },
+    credentials: { telegramApi: CRED_TG },
     position: [1820, 320],
   },
   output: [{ ok: true }],
@@ -744,7 +748,7 @@ const sendToAssistant = node({
       text: expr("رسالة إدارية من الرقم {{ $('Prepare Reply').first().json.phone }}:\n{{ $('Claim & Assemble').first().json.assembledText }}"),
       additionalFields: { appendAttribution: false },
     },
-    credentials: { telegramApi: newCredential('Telegram account') },
+    credentials: { telegramApi: CRED_TG },
     position: [1820, 460],
   },
   output: [{ ok: true }],
