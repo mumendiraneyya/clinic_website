@@ -318,7 +318,7 @@ const clinicInfo = [
   '- رقم العيادة (الاستقبال): 0798872899',
   '- رقم الطبيب: 0799133299',
   '- رابط الحجز على الموقع: https://abuobaydatajjarrah.com/bookings/',
-  '- نوعا الاستشارة: في العيادة (clinic) أو عن بُعد بالفيديو (remote). الاستشارة عن بُعد تُعرض أوقاتها بتوقيت المريض.',
+  '- نوعا الاستشارة: في العيادة (clinic) أو عن بُعد بالفيديو (remote). الافتراضي دائمًا العيادة؛ لا تختر remote إلا إذا طلب المريض ذلك بكلماته في هذه المحادثة (عن بُعد، فيديو، أونلاين) — كون المريض خارج الأردن لا يعني أنه يريد استشارة عن بُعد. الاستشارة عن بُعد تُعرض أوقاتها بتوقيت المريض.',
   '- رقم هاتف المريض الحالي (واتساب): ' + ctx.phone + ' — موثّق تلقائيًا؛ لا تسأل المريض عن رقمه ولا تطلب تأكيده.',
   tzLine,
 ].join(NL);
@@ -392,7 +392,7 @@ const slotsTool = tool({
         value: {
           action: 'slots',
           phone: PHONE_FROM_PARENT,
-          type: fromAi('type', 'نوع الاستشارة: clinic (في العيادة) أو remote (عن بُعد بالفيديو)', 'string'),
+          type: fromAi('type', 'clinic دائمًا، إلا إذا طلب المريض بنفسه في هذه المحادثة استشارة عن بُعد أو بالفيديو فتكون remote. لا تستنتج remote من بلد المريض أو منطقته الزمنية', 'string', 'clinic'),
           from: fromAi('from', 'بداية المدى: YYYY-MM-DD أو today أو tomorrow أو next_week؛ اتركه فارغًا للأيام القادمة', 'string', ''),
           to: fromAi('to', 'نهاية المدى: YYYY-MM-DD أو tomorrow أو next_week؛ اتركه فارغًا للافتراضي', 'string', ''),
           hint: fromAi('hint', 'إجابة المريض عن سؤال التوقيت كما كتبها (مثل: الساعة ٣:٤٠ العصر، أو السعودية، أو لندن)؛ فارغ إن لم يُسأل', 'string', ''),
@@ -560,7 +560,7 @@ const toolsUsed = steps.map(s => {
   let obs = '';
   try { const o = typeof s.observation === 'string' ? JSON.parse(s.observation) : s.observation; obs = o && (o.ok === false ? ('✗ ' + (o.error || '')) : (o.needs_hint ? 'needs_hint' : (o.uid ? ('uid ' + o.uid) : (o.days ? (o.days.length + ' days') : (o.count != null ? (o.count + ' bookings') : 'ok'))))); } catch (e) { obs = ''; }
   return (a.tool || '?') + ' ' + inp + (obs ? (' → ' + obs) : '');
-}).join(NL);
+}).join(NL).replace(/[_*\\[\\]\x60]/g, ' ');
 return [{ json: { phone: ctx.phone, intent: intent, reply: reply, tools_used: toolsUsed || 'لا شيء' } }];`,
     },
     position: [1600, 120],

@@ -176,10 +176,10 @@ function parseOffset(h) {
   const sign = m[1] === '+' ? 1 : -1; const hh = Number(m[2]); const mm = m[3] ? Number(m[3]) : 0;
   if (hh > 14) return null; return sign * (hh * 60 + mm);
 }
-const HOUR_WORDS = [[/اثنا عشر|اثناعشر|اطناعش|اتناعش|طناعش|twelve/, 12], [/احد عشر|احدعشر|حداعش|حدعش|eleven/, 11], [/عشره|عشرة|ten\\b/, 10], [/تسعه|تسعة|nine/, 9], [/ثمانيه|ثمانية|تمانيه|تمانية|eight/, 8], [/سبعه|سبعة|seven/, 7], [/سته|ستة|six/, 6], [/خمسه|خمسة|five/, 5], [/اربعه|اربعة|four/, 4], [/ثلاثه|ثلاثة|تلاته|تلاتة|three/, 3], [/ثنتين|اثنتين|two\\b/, 2], [/واحده|واحدة|وحده|وحدة|one\\b/, 1]];
+const HOUR_WORDS = [[/اثنا عشر|اثناعشر|اطناعش|اتناعش|طناعش|twelve/, 12], [/احد عشر|احدعشر|حداعش|حدعش|eleven/, 11], [/عشره|عشرة|ten\\b/, 10], [/تسعه|تسعة|nine/, 9], [/ثمانيه|ثمانية|تمانيه|تمانية|eight/, 8], [/سبعه|سبعة|seven/, 7], [/سته|ستة|six/, 6], [/خمسه|خمسة|five/, 5], [/اربعه|اربعة|four/, 4], [/ثلاثه|ثلاثة|تلاته|تلاتة|three/, 3], [/ثنتين|اثنتين|(^|\\s)اثنين|(^|\\s)اتنين|two\\b/, 2], [/واحده|واحدة|وحده|وحدة|one\\b/, 1]];
 function parseClock(h) {
   let s = normAr(h);
-  if (!/\\d/.test(s)) { for (const [re, n] of HOUR_WORDS) { if (re.test(s)) { s = s.replace(re, String(n)); break; } } }
+  if (!/\\d/.test(s)) { for (const [re, n] of HOUR_WORDS) { if (re.test(s)) { s = s.replace(re, ' ' + String(n) + ' '); break; } } }
   const m = s.match(/(\\d{1,2})(?:[:.](\\d{2}))?/);
   if (!m) return null;
   let hour = Number(m[1]); let min = m[2] != null ? Number(m[2]) : 0;
@@ -514,7 +514,12 @@ if (p.pick) {
   if (found) pick = { found: true, s: found.s, t: found.t, label_ar: found.label_ar, date: found.date, note_ar: 'الموعد المطلوب متاح؛ أعده على المريض كما هو (label_ar + t) واطلب تأكيده الصريح قبل الحجز بقيمة s.' };
   else {
     let alt = [];
-    const target = wanted.length ? wanted[0] : null;
+    let target = null;
+    if (wanted.length) {
+      let bestD = 1e9;
+      for (const w of wanted) { for (const day of pool) { for (const sl of day.slots) { const dd = Math.abs(sl._min - w); if (dd < bestD) { bestD = dd; target = w; } } } }
+      if (target == null) target = wanted[wanted.length - 1];
+    }
     for (const day of pool) { for (const sl of day.slots) { alt.push({ s: sl.s, t: sl.t, label_ar: day.label_ar, d: target == null ? 0 : Math.abs(sl._min - target) }); } }
     alt.sort((a, b) => a.d - b.d); alt = alt.slice(0, 3).map((a) => ({ s: a.s, t: a.t, label_ar: a.label_ar }));
     pick = { found: false, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.' };
