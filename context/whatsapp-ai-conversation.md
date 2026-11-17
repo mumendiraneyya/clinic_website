@@ -286,6 +286,24 @@ config (put multiline `jsCode` in **backtick literals**, not `[...].join('\n')`)
 
 ---
 
+## Next: Scope A3 — the agent harness on Flowise (pinned 17 Nov 2026, not built)
+
+Orwa's verdict after two stress tests: the A2 state machine is safe but cannot evolve — every deviation from
+its script becomes a new regex. **Frozen as of 17 Nov; do not patch it further.** The next step moves the
+dialogue into a proper agent harness on **Flowise** (`flowise.orwa.tech`, CT 126, 3.0.5 → upgrade first):
+the model (Sonnet-class) is the policy with UI tools (`send_text` / `send_buttons` / `send_list`) and an
+explicit state it updates through a tool; the booking tools and the guards (confirm-tap or explicit yes
+before `book`, no double booking, identity from `$flow.sessionId` = the phone, medical never answered,
+fallover) stay in code over HTTP — `Dads Clinic-Booking Tools` behind a webhook for now, Python later; n8n
+keeps ingress (the parent posts each message or `[button:id]` tap to Flowise's prediction API and sends the
+returned payload) and the Cal.com rails; a replay harness from the recorded conversations runs before any
+publish. Order: upgrade Flowise (database backup first) → Orwa builds a skeleton flow in the UI → export →
+manage it through the REST API with a helper like `scripts/n8n-mcp.py`. Design and reasons: second brain,
+`context/orwatech/dad-clinic.md` § Scope A3; thread `dad-clinic-bot.matter.md`.
+
+Known A2 gaps left as they are: «فيه موعد بالعيادة بعد ساعة» is read as 'my booking'; a clinic/video switch at
+the confirm card («اعمله عن بعد بلاش بالعيادة») is ignored.
+
 ## Scope A2 (16–17 Nov 2026) — the booking dialogue as a state machine, with buttons
 
 After Orwa's live stress test of the model-driven dialogue (loops on a yes, re-asking, a pretended
