@@ -208,7 +208,7 @@ function SM(ctx, state0, ai0, results) {
   }
   if (S.pick && !S.pick.found) {
     const near = (S.pick.nearest || []).slice(0, 8);
-    if (near.length) { progress(); const rows = near.map((n) => ({ id: 'alt:' + st.type + ':' + n.s, title: n.t, desc: n.label_ar })); rows.push({ id: 'more_days', title: 'يوم آخر', desc: 'أعرض لك أيامًا أخرى' }); return done(L((S.pick.unparsed ? 'لم أفهم الوقت تمامًا. أقرب الأوقات المتاحة:' : 'الوقت الذي طلبته غير متاح. أقرب الأوقات المتاحة:'), rows, 'اختر وقتًا'), { st: 'alt' }, { intent: 'booking' }); }
+    if (near.length) { progress(); const rows = near.map((n) => ({ id: 'alt:' + st.type + ':' + n.s, title: n.t, desc: n.label_ar })); rows.push({ id: 'more_days', title: 'يوم آخر', desc: 'أعرض لك أيامًا أخرى' }); return done(L((S.pick.unparsed ? 'لم أفهم الوقت تمامًا. أقرب الأوقات المتاحة:' : (S.pick.relative ? ('أقرب الأوقات المتاحة لما طلبته (' + (S.pick.raw || '') + '):') : 'الوقت الذي طلبته غير متاح. أقرب الأوقات المتاحة:')), rows, 'اختر وقتًا'), { st: 'alt' }, { intent: 'booking' }); }
     stall(); if (st.no_progress >= 3) return fallover('no_alt');
   }
   const days = (S.days || []).filter((d) => d.slots && d.slots.length);

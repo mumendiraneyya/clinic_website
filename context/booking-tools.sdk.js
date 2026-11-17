@@ -333,7 +333,7 @@ if (action === 'slots') {
         asap = true; if (!day) day = today;
       }
       if (day && !clk && !asap) { from = day; to = day; }
-      else { out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null, asap: asap, unparsed: !clk && !asap && !day }; if (day) { from = day; to = day; } }
+      else { out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null, asap: asap, relative: !!relM || asap, unparsed: !clk && !asap && !day }; if (day) { from = day; to = day; } }
     }
   }
   out.route = 'slots'; out.start_date = from; out.end_date = to; out.today_local = today;
@@ -604,7 +604,7 @@ if (p.pick && p.pick.iso) {
     }
     for (const day of pool) { for (const sl of day.slots) { alt.push({ s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date, min: sl._min, d: target == null ? 0 : Math.abs(sl._min - target) }); } }
     alt.sort((a, b) => a.d - b.d); alt = alt.slice(0, 3).map((a) => ({ s: a.s, t: a.t, label_ar: a.label_ar, date: a.date, min: a.min }));
-    pick = { found: false, unparsed: !!p.pick.unparsed, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: p.pick.unparsed ? 'لم يُفهم الوقت المطلوب؛ اعرض أقرب الأوقات في nearest.' : (pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.') };
+    pick = { found: false, unparsed: !!p.pick.unparsed, relative: !!p.pick.relative, raw: p.pick.raw, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: p.pick.unparsed ? 'لم يُفهم الوقت المطلوب؛ اعرض أقرب الأوقات في nearest.' : (pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.') };
   }
 }
 for (const day of days) { for (const sl of day.slots) { delete sl._min; } }
