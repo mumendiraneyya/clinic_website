@@ -317,8 +317,22 @@ if (action === 'slots') {
       const wd = weekdayFromText(pN);
       if (wd >= 0) day = nextWeekday(today, wd);
       else { const rd = resolveDate(pickRaw, null); if (rd) day = rd; }
-      const clk = parseClock(pickRaw.replace(/\\d{4}-\\d{2}-\\d{2}/, ''));
-      out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null };
+      let clk = parseClock(pickRaw.replace(/\\d{4}-\\d{2}-\\d{2}/, ''));
+      let asap = false;
+      // relative times: in an hour / two hours / half an hour; now / asap / earliest
+      const relM = pN.match(/بعد\\s*(نص|نصف|ربع|ثلث)?\\s*(ساعه|ساعة|ساعتين|(\\d+)\\s*ساعات?|(\\d+)\\s*دقيق[هة]|شوي|قليل)/);
+      if (relM) {
+        let mins = 60;
+        if (relM[2] === 'ساعتين') mins = 120; else if (relM[3]) mins = Number(relM[3]) * 60; else if (relM[4]) mins = Number(relM[4]); else if (relM[2] === 'شوي' || relM[2] === 'قليل') mins = 30;
+        if (relM[1] === 'نص' || relM[1] === 'نصف') mins = relM[2] === 'ساعه' || relM[2] === 'ساعة' ? 30 : mins; if (relM[1] === 'ربع') mins = 15; if (relM[1] === 'ثلث') mins = 20;
+        const target = new Date(NOW.getTime() + mins * 60000);
+        day = localYmd(tz, target);
+        const off = tzOffsetMinutes(tz, target); const localMin = ((target.getUTCHours() * 60 + target.getUTCMinutes() + off) % 1440 + 1440) % 1440;
+        clk = { cands: [localMin] };
+      } else if (/^(هلا|هلأ|هلق|الان|الآن|حالا|حاليا|فورا|اقرب موعد|أقرب موعد|اقرب وقت|أقرب وقت|اول موعد|أول موعد|اول وقت|first available|asap|now)\\b/.test(pN) || /اقرب (موعد|وقت)|أقرب (موعد|وقت)/.test(pN)) {
+        asap = true; if (!day) day = today;
+      }
+      out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null, asap: asap, unparsed: !clk && !asap && !day };
       if (day) { from = day; to = day; }
     }
   }
@@ -575,8 +589,9 @@ if (p.pick && p.pick.iso) {
   pick = found ? { found: true, s: found.s, t: found.t, label_ar: found.label_ar, date: found.date } : { found: false, day_requested: p.pick.day, day_has_slots: days.length > 0, nearest: [], note_ar: 'الموعد الذي اختاره المريض لم يعد متاحًا.' };
 } else if (p.pick) {
   const wanted = Array.isArray(p.pick.minutes) ? p.pick.minutes : [];
-  const pool = p.pick.day ? days.filter((x) => x.date === p.pick.day) : days;
+  let pool = p.pick.day ? days.filter((x) => x.date === p.pick.day) : days;
   let found = null;
+  if (p.pick.asap) { for (const day of (pool.length ? pool : days)) { if (day.slots.length) { const sl = day.slots[0]; found = { s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date }; break; } } if (!found) pool = days; }
   for (const day of pool) { for (const sl of day.slots) { if (wanted.includes(sl._min)) { found = { s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date }; break; } } if (found) break; }
   if (found) pick = { found: true, s: found.s, t: found.t, label_ar: found.label_ar, date: found.date, note_ar: 'الموعد المطلوب متاح؛ أعده على المريض كما هو (label_ar + t) واطلب تأكيده الصريح قبل الحجز بقيمة s.' };
   else {
@@ -589,7 +604,7 @@ if (p.pick && p.pick.iso) {
     }
     for (const day of pool) { for (const sl of day.slots) { alt.push({ s: sl.s, t: sl.t, label_ar: day.label_ar, date: day.date, min: sl._min, d: target == null ? 0 : Math.abs(sl._min - target) }); } }
     alt.sort((a, b) => a.d - b.d); alt = alt.slice(0, 3).map((a) => ({ s: a.s, t: a.t, label_ar: a.label_ar, date: a.date, min: a.min }));
-    pick = { found: false, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.' };
+    pick = { found: false, unparsed: !!p.pick.unparsed, day_requested: p.pick.day, day_has_slots: pool.some((x) => x.slots.length), nearest: alt, note_ar: p.pick.unparsed ? 'لم يُفهم الوقت المطلوب؛ اعرض أقرب الأوقات في nearest.' : (pool.length ? 'الوقت المطلوب غير متاح؛ اعرض أقرب الأوقات في nearest كما هي.' : 'اليوم المطلوب لا مواعيد فيه؛ اعرض أيامًا أخرى.') };
   }
 }
 for (const day of days) { for (const sl of day.slots) { delete sl._min; } }

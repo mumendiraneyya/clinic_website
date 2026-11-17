@@ -71,6 +71,7 @@ function SM(ctx, state0, ai0, results) {
   if (intent === 'booking' && /الغ|ألغ|الغي|إلغاء|كنسل|cancel/.test(tN) && st.existing && !btn && st.st !== 'confirm') intent = 'cancel';
   if (intent === 'booking' && /غير|غيّر|بدل|بدّل|اجل|أجّل|ارجئ|change|reschedule|move/.test(tN) && st.existing && !btn && st.st !== 'confirm' && st.st !== 'time' && st.st !== 'alt') intent = 'change';
 
+  if (!btn && /^(الي اللقاء|إلى اللقاء|الى اللقاء|مع السلامه|مع السلامة|باي|bye|يعطيك العافيه|يعطيك العافية|شكرا وبس|خلص شكرا)\\b/.test(tN) && st.st === 'idle') intent = 'reset';
   if (intent === 'reset') return done(T('تم مسح محادثتنا السابقة بنجاح. يسعدنا خدمتك في أي وقت — ابدأ متى شئت بمحادثة جديدة. دمت بخير!'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null }, { intent: 'reset', reset: true });
   if (intent === 'medical') return done(T(intro('سؤالك وصل إلى الدكتور مؤمن وسيُجيبك عليه بنفسه، ويمكنك الاتصال به مباشرة على ' + PHONE_DOCTOR + '. وإن أحببت أحجز لك موعدًا للاستشارة في العيادة أو عن بُعد.')), {}, { intent: 'medical' });
   if (intent === 'administrative') return done(T(ai.reply || intro('للمواضيع الإدارية (الفواتير والتقارير والتأمين) يرجى التواصل مع موظفة الاستقبال على ' + PHONE_CLINIC + '.')), {}, { intent: 'administrative' });
@@ -207,7 +208,7 @@ function SM(ctx, state0, ai0, results) {
   }
   if (S.pick && !S.pick.found) {
     const near = (S.pick.nearest || []).slice(0, 8);
-    if (near.length) { progress(); const rows = near.map((n) => ({ id: 'alt:' + st.type + ':' + n.s, title: n.t, desc: n.label_ar })); rows.push({ id: 'more_days', title: 'يوم آخر', desc: 'أعرض لك أيامًا أخرى' }); return done(L('الوقت الذي طلبته غير متاح. أقرب الأوقات المتاحة:', rows, 'اختر وقتًا'), { st: 'alt' }, { intent: 'booking' }); }
+    if (near.length) { progress(); const rows = near.map((n) => ({ id: 'alt:' + st.type + ':' + n.s, title: n.t, desc: n.label_ar })); rows.push({ id: 'more_days', title: 'يوم آخر', desc: 'أعرض لك أيامًا أخرى' }); return done(L((S.pick.unparsed ? 'لم أفهم الوقت تمامًا. أقرب الأوقات المتاحة:' : 'الوقت الذي طلبته غير متاح. أقرب الأوقات المتاحة:'), rows, 'اختر وقتًا'), { st: 'alt' }, { intent: 'booking' }); }
     stall(); if (st.no_progress >= 3) return fallover('no_alt');
   }
   const days = (S.days || []).filter((d) => d.slots && d.slots.length);
@@ -340,7 +341,7 @@ const systemMessage = [
   '',
   '## التعليمات:',
   'أخرج JSON واحدًا فقط بهذه الحقول:',
-  '- "intent": واحد من: "booking" (يريد حجزًا أو يسأل عن المواعيد المتاحة أو أيام العمل، أو يجيب على سؤال من أسئلة الحجز: يوم، وقت، اسم، جنس، نعم/لا، نوع الاستشارة)، "mybooking" (يسأل عن موعده هو: هل عندي موعد، متى موعدي، شو موعدي)، "change" (يريد تغيير موعد قائم)، "cancel" (يريد إلغاء موعد قائم)، "medical" (أي سؤال طبي أو حكم طبي أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة؛ وأي سؤال عن عملية غير موجودة في المرجع)، "administrative" (فواتير، تقارير، تأمين)، "reset" (يريد مسح المحادثة أو البدء من جديد)، "info" (سؤال عن معلومات العيادة أو عملية موجودة في المرجع أو سعرها، أو تحية ومحادثة عامة).',
+  '- "intent": واحد من: "booking" (يريد حجزًا أو يسأل عن المواعيد المتاحة أو أيام العمل، أو يجيب على سؤال من أسئلة الحجز: يوم، وقت، اسم، جنس، نعم/لا، نوع الاستشارة)، "mybooking" (يسأل عن موعده هو: هل عندي موعد، متى موعدي، شو موعدي)، "change" (يريد تغيير موعد قائم)، "cancel" (يريد إلغاء موعد قائم)، "medical" (أي سؤال طبي أو حكم طبي أو هل تُجرى عملية معينة أو هل يعالج الدكتور حالة؛ وأي سؤال عن عملية غير موجودة في المرجع)، "administrative" (فواتير، تقارير، تأمين)، "reset" (يريد مسح المحادثة أو البدء من جديد، أو يختم المحادثة بوداع: إلى اللقاء، مع السلامة، باي)، "info" (سؤال عن معلومات العيادة أو عملية موجودة في المرجع أو سعرها، أو تحية ومحادثة عامة).',
   '- "mood": "frustrated" إذا كان المريض غاضبًا أو محبطًا أو يشتم أو يقول إنك لا تفهم، وإلا "neutral".',
   '- "type": "clinic" إذا قال إنه يريد الموعد في العيادة، "remote" إذا قال عن بُعد أو فيديو أو أونلاين، وإلا null. لا تستنتج remote من بلد المريض.',
   '- "when_text": كلام المريض عن اليوم أو الوقت الذي يريده كما كتبه حرفيًا (مثل: "بكرة الساعة اثنين ونص"، "الثلاثاء الصبح")، وإلا null. لا تحوّله ولا تصحّحه.',
