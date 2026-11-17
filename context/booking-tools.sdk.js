@@ -332,8 +332,8 @@ if (action === 'slots') {
       } else if (/^(هلا|هلأ|هلق|الان|الآن|حالا|حاليا|فورا|اقرب موعد|أقرب موعد|اقرب وقت|أقرب وقت|اول موعد|أول موعد|اول وقت|first available|asap|now)\\b/.test(pN) || /اقرب (موعد|وقت)|أقرب (موعد|وقت)/.test(pN)) {
         asap = true; if (!day) day = today;
       }
-      out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null, asap: asap, unparsed: !clk && !asap && !day };
-      if (day) { from = day; to = day; }
+      if (day && !clk && !asap) { from = day; to = day; }
+      else { out.pick = { raw: pickRaw, day: day, minutes: clk ? clk.cands : null, asap: asap, unparsed: !clk && !asap && !day }; if (day) { from = day; to = day; } }
     }
   }
   out.route = 'slots'; out.start_date = from; out.end_date = to; out.today_local = today;
