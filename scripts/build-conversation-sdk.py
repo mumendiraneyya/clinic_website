@@ -38,7 +38,7 @@ function SM(ctx, state0, ai0, results) {
   const used = [];
   const T = (body) => ({ messaging_product: 'whatsapp', to: ctx.phone, type: 'text', text: { preview_url: false, body } });
   const B = (body, buttons) => ({ messaging_product: 'whatsapp', to: ctx.phone, type: 'interactive', interactive: { type: 'button', body: { text: body }, action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: b[0], title: String(b[1]).slice(0, 20) } })) } } });
-  const L = (body, rows, buttonLabel, header) => { const o = { messaging_product: 'whatsapp', to: ctx.phone, type: 'interactive', interactive: { type: 'list', body: { text: body }, action: { button: String(buttonLabel || 'اختر').slice(0, 20), sections: [{ title: 'الخيارات', rows: rows.slice(0, 10).map((r) => { const row = { id: String(r.id).slice(0, 200), title: String(r.title).slice(0, 24) }; if (r.desc) row.description = String(r.desc).slice(0, 72); return row; }) }] } } }; if (header) o.interactive.header = { type: 'text', text: String(header).slice(0, 60) }; return o; };
+  const L = (body, rows, buttonLabel, header) => { const label = String(buttonLabel || 'اختر').slice(0, 20); const listed = rows.slice(0, 10).map((r) => r.title).join('، '); const full = body + NL + listed + NL + 'اضغط «' + label + '» ثم اختر.'; const o = { messaging_product: 'whatsapp', to: ctx.phone, type: 'interactive', interactive: { type: 'list', body: { text: full.slice(0, 1000) }, action: { button: label, sections: [{ title: 'الخيارات', rows: rows.slice(0, 10).map((r) => { const row = { id: String(r.id).slice(0, 200), title: String(r.title).slice(0, 24) }; if (r.desc) row.description = String(r.desc).slice(0, 72); return row; }) }] } } }; if (header) o.interactive.header = { type: 'text', text: String(header).slice(0, 60) }; return o; };
   const CTA = (body, display, url) => ({ messaging_product: 'whatsapp', to: ctx.phone, type: 'interactive', interactive: { type: 'cta_url', body: { text: body }, action: { name: 'cta_url', parameters: { display_text: String(display).slice(0, 20), url } } } });
   const describe = (p) => { if (!p) return ''; if (p.type === 'text') return p.text.body; const i = p.interactive || {}; let s = (i.body && i.body.text) || ''; if (i.type === 'button') s += ' [' + i.action.buttons.map((b) => b.reply.title).join(' | ') + ']'; if (i.type === 'list') s += ' [قائمة: ' + i.action.sections[0].rows.map((r) => r.title).join(' | ') + ']'; if (i.type === 'cta_url') s += ' [' + i.action.parameters.display_text + ']'; return s; };
   const typeAr = (t) => (t === 'remote' ? 'استشارة عن بُعد بالفيديو' : 'موعد في العيادة');
@@ -92,6 +92,13 @@ function SM(ctx, state0, ai0, results) {
   if (btn === 'cancelflow') return done(T('تمام، لم نحجز شيئًا. إن أردت الحجز لاحقًا اكتب لي اليوم والوقت الذي يناسبك.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
   if (btn === 'keep') return done(T('تمام، موعدك يبقى كما هو: ' + (st.existing ? st.existing.type_ar + ' ' + st.existing.when_ar : '') + '.'), { st: 'idle', slot: null, change: false, no_progress: 0, type: null, half: null }, { intent: 'booking' });
 
+  if (btn === 'alts' && st.alts && st.alts.length) { const rows = st.alts.map((n) => ({ id: 'alt:' + (st.type || 'clinic') + ':' + n.s, title: n.t, desc: n.label_ar })); rows.push({ id: 'more_days', title: 'يوم آخر', desc: 'أعرض لك أيامًا أخرى' }); return done(L('الأوقات القريبة المتاحة:', rows, 'اختر وقتًا'), { st: 'alt' }, { intent: 'booking' }); }
+  if ((btn === 'take' || (st.st === 'alt' && !btn && ai.answer === 'yes' && !ai.when_text)) && st.proposal && st.proposal.s) {
+    st.slot = { s: st.proposal.s, t: st.proposal.t, label_ar: st.proposal.label_ar, date: st.proposal.date }; st.proposal = null; progress();
+    if (!st.first_name || !st.last_name) return done(T('تمام: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. ما اسمك الأول واسم عائلتك؟'), { st: 'details_name' }, { intent: 'booking' });
+    if (!st.gender) return done(B('تمام: ' + st.slot.label_ar + ' الساعة ' + st.slot.t + '. للتسجيل فقط:', [['g:m', 'ذكر'], ['g:f', 'أنثى']]), { st: 'details_gender' }, { intent: 'booking' });
+    return done(card(''), { st: 'confirm' }, { intent: 'booking' });
+  }
   // existing booking knowledge, once per flow (always fresh for a direct question about it)
   if (!st.known_existing || intent === 'mybooking') {
     if (!R.bookings) return need({ action: 'bookings' });
@@ -208,7 +215,12 @@ function SM(ctx, state0, ai0, results) {
   }
   if (S.pick && !S.pick.found) {
     const near = (S.pick.nearest || []).slice(0, 8);
-    if (near.length) { progress(); const rows = near.map((n) => ({ id: 'alt:' + st.type + ':' + n.s, title: n.t, desc: n.label_ar })); rows.push({ id: 'more_days', title: 'يوم آخر', desc: 'أعرض لك أيامًا أخرى' }); return done(L((S.pick.unparsed ? 'لم أفهم الوقت تمامًا. أقرب الأوقات المتاحة:' : (S.pick.relative ? ('أقرب الأوقات المتاحة لما طلبته (' + (S.pick.raw || '') + '):') : 'الوقت الذي طلبته غير متاح. أقرب الأوقات المتاحة:')), rows, 'اختر وقتًا'), { st: 'alt' }, { intent: 'booking' }); }
+    if (near.length) {
+      progress();
+      const n0 = near[0];
+      const lead = S.pick.unparsed ? 'لم أفهم الوقت تمامًا. أقرب موعد متاح: ' : (S.pick.relative ? ('أقرب موعد لما طلبته (' + (S.pick.raw || '') + '): ') : 'الوقت الذي طلبته غير متاح. أقرب موعد متاح: ');
+      return done(B(lead + n0.label_ar + ' الساعة ' + n0.t + NL + 'هل يناسبك؟', [['take', 'نعم، هذا الموعد'], ['alts', 'أوقات أخرى'], ['cancelflow', 'إلغاء']]), { st: 'alt', proposal: { s: n0.s, t: n0.t, label_ar: n0.label_ar, date: n0.date }, alts: near.map((n) => ({ s: n.s, t: n.t, label_ar: n.label_ar, date: n.date })) }, { intent: 'booking' });
+    }
     stall(); if (st.no_progress >= 3) return fallover('no_alt');
   }
   const days = (S.days || []).filter((d) => d.slots && d.slots.length);
