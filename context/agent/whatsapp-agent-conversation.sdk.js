@@ -67,6 +67,7 @@ const AGENT_TOOL_SCHEMA = [
   { id: 'first_name', displayName: 'first_name', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'last_name', displayName: 'last_name', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'gender', displayName: 'gender', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
+  { id: 'notes', displayName: 'notes', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'offset', displayName: 'offset', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'to', displayName: 'to', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
   { id: 'body', displayName: 'body', required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false },
@@ -303,6 +304,7 @@ if (ex.length) stateLines.push('- للمريض موعد قائم (حسب آخر 
 else stateLines.push('- لا موعد قائم معروف لهذا الرقم (my_booking تقرأه من التقويم إن لزم).');
 const pt = state.patient || {};
 stateLines.push('- بيانات المريض المعروفة: ' + ((pt.first || pt.last) ? ('الاسم ' + [pt.first, pt.last].filter(Boolean).join(' ')) : 'الاسم غير معروف') + '، ' + (pt.gender ? ('الجنس ' + pt.gender) : 'الجنس غير معروف') + '.');
+stateLines.push(pt.notes ? ('- سبب الزيارة المسجّل للطبيب: ' + pt.notes) : '- سبب الزيارة: غير مسجّل بعد.');
 if (state.tz) stateLines.push('- المنطقة الزمنية المعروفة للمريض (للاستشارة عن بُعد): ' + state.tz + '.');
 
 const convo = history.filter((m) => m && m.role !== 'meta');
@@ -351,6 +353,7 @@ const toolsInfo = [
   '- find_slots: لأي سؤال عن المواعيد أو أيام العمل أو هل الدكتور موجود، ولإيجاد وقت يطلبه المريض (بكرة الساعة ٣، بعد ساعة أو ساعتين، حوالي الأربعة، أقرب موعد). إن أعادت found=true فالوقت صار «الوقت المختار». إن أعادت nearest أو days فقد أُرفقت أزرار بها تلقائيًا؛ اكتب جملة قصيرة فقط.',
   '- my_booking: لأي سؤال عن موعد المريض القائم (متى، أين، كم بقي عليه).',
   '- propose_booking: بعد وجود وقت مختار ومعرفة الاسم الأول واسم العائلة والجنس. إن نقص شيء فالأداة تخبرك ما الناقص فاطلبه. لا يُحجز موعد ثانٍ لمن له موعد قائم.',
+  '- ملاحظات الموعد: إذا ذكر المريض في أي وقت من المحادثة سبب زيارته أو شكواه (مثل: بطني واجعني، فتق، متابعة بعد عملية) فمرّره في notes عند استدعاء propose_booking بجملة قصيرة وبكلماته، ليقرأه الطبيب قبل الموعد. لا تسأل المريض عن السبب إن لم يذكره، ولا تضف تشخيصًا أو استنتاجًا.',
   '- propose_move: نقل الموعد القائم إلى يوم أو وقت يسميه المريض. propose_shift: تأخيره أو تقديمه بمقدار («ساعة بعدين»، «شوي بعدين»). propose_switch: تحويله بين العيادة وعن بُعد في الوقت نفسه. propose_cancel: إلغاؤه.',
   '- commit: فقط عند موافقة مكتوبة صريحة على بطاقة تأكيد معروضة.',
   '- send_choices: لسؤال اختيار تكتبه أنت بأزرار (مثل: في العيادة أم عن بُعد؟). ليست للتأكيد ولا لعرض الأوقات.',
@@ -450,6 +453,7 @@ const tool_find_slots = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: '',
@@ -486,6 +490,7 @@ const tool_my_booking = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: '',
@@ -522,6 +527,7 @@ const tool_propose_booking = tool({
           first_name: fromAi('first_name', 'الاسم الأول للمريض إن ذكره؛ وإلا فارغ', 'string', ''),
           last_name: fromAi('last_name', 'اسم العائلة إن ذكره؛ وإلا فارغ', 'string', ''),
           gender: fromAi('gender', 'ذكر أو أنثى إن ذكره المريض أو كان واضحًا من كلامه؛ وإلا فارغ', 'string', ''),
+          notes: fromAi('notes', 'سبب الزيارة كما ذكره المريض في المحادثة، بجملة قصيرة وبكلماته (مثل: ألم في البطن منذ يومين)، ليقرأه الطبيب قبل الموعد. دون تشخيص أو استنتاج منك. فارغ إن لم يذكر سببًا', 'string', ''),
           offset: '',
           to: '',
           body: '',
@@ -558,6 +564,7 @@ const tool_propose_move = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: '',
@@ -594,6 +601,7 @@ const tool_propose_shift = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: fromAi('offset', 'كلام المريض عن المقدار والاتجاه كما كتبه، مثل: ساعة بعدين، أبكر بنص ساعة، شوي بعدين', 'string', ''),
           to: '',
           body: '',
@@ -630,6 +638,7 @@ const tool_propose_switch = tool({
           first_name: fromAi('first_name', 'الاسم الأول إن ذكره؛ وإلا فارغ', 'string', ''),
           last_name: fromAi('last_name', 'اسم العائلة إن ذكره؛ وإلا فارغ', 'string', ''),
           gender: fromAi('gender', 'ذكر أو أنثى إن عُرف؛ وإلا فارغ', 'string', ''),
+          notes: fromAi('notes', 'سبب الزيارة كما ذكره المريض في المحادثة، بجملة قصيرة وبكلماته (مثل: ألم في البطن منذ يومين)، ليقرأه الطبيب قبل الموعد. دون تشخيص أو استنتاج منك. فارغ إن لم يذكر سببًا', 'string', ''),
           offset: '',
           to: fromAi('to', 'clinic أو remote: النوع الذي يريد المريض التحويل إليه', 'string', ''),
           body: '',
@@ -666,6 +675,7 @@ const tool_propose_cancel = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: '',
@@ -702,6 +712,7 @@ const tool_commit = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: '',
@@ -738,6 +749,7 @@ const tool_send_choices = tool({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: fromAi('body', 'نص الرسالة الذي يظهر فوق الأزرار', 'string', ''),
@@ -790,6 +802,7 @@ const directTool = node({
           first_name: '',
           last_name: '',
           gender: '',
+          notes: '',
           offset: '',
           to: '',
           body: '',

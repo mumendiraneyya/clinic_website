@@ -45,6 +45,7 @@ const toolsTrigger = trigger({
           { name: 'first_name', type: 'string' },
           { name: 'last_name', type: 'string' },
           { name: 'gender', type: 'string' },
+          { name: 'notes', type: 'string' },
           { name: 'offset', type: 'string' },
           { name: 'to', type: 'string' },
           { name: 'body', type: 'string' },
@@ -83,7 +84,7 @@ const step1 = node({
     name: 'Step 1',
     parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Agent Tools — the pure decision function behind every tool of the WhatsApp agent (Scope A3′).
 // step(ctx, state, R) is called once before any engine call and again after each engine result.
-// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, offset, to, body, options}, now }
+// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, notes, offset, to, body, options}, now }
 // state the patient's meta:agent record (or null)
 // R     results of the engine calls made so far, in order (Dads Clinic-Booking Tools: slots | book | bookings | cancel | reschedule)
 // Returns { call: {...engine inputs} } or { done: { result, state } }. No $ access inside; no network.
@@ -169,8 +170,9 @@ function step(ctx, state0, R) {
   function names() {
     const first = S(a.first_name) || S(state.patient.first), last = S(a.last_name) || S(state.patient.last), g = gender(a.gender) || S(state.patient.gender);
     if (first) state.patient.first = first; if (last) state.patient.last = last; if (g) state.patient.gender = g;
+    if (S(a.notes)) state.patient.notes = S(a.notes).slice(0, 400);
     const missing = []; if (!first) missing.push('الاسم الأول'); if (!last) missing.push('اسم العائلة'); if (!g) missing.push('الجنس (ذكر أم أنثى)');
-    return { first, last, g, missing };
+    return { first, last, g, missing, notes: S(state.patient.notes) };
   }
   const btnSlot = btn.indexOf('slot:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', iso: btn.split(':').slice(2).join(':') } : null;
   const btnDay = btn.indexOf('day:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', ymd: btn.split(':')[2] } : null;
@@ -190,11 +192,22 @@ function step(ctx, state0, R) {
     if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء find_slots مع إجابته في hint.' });
     if (!r.ok) return engineFail(r);
     const tz = r.timezone || 'Asia/Amman'; const type = r.type === 'remote' ? 'remote' : 'clinic';
+    // a time counted from now ("in an hour") on a day with nothing left: read the coming days and offer the earliest slots
+    const nothingToday = r.pick && !r.pick.found && !(Array.isArray(r.pick.nearest) && r.pick.nearest.length) && isRelative(S(a.when));
+    if (nothingToday && R.length === 1) return engine({ action: 'slots', type, hint: S(a.hint), timezone: type === 'remote' && state.tz ? state.tz : '' });
+    if (nothingToday) {
+      const r2 = R[1] || {}; const firstDay = (r2.ok && Array.isArray(r2.days) ? r2.days : []).filter((d) => d.slots && d.slots.length)[0];
+      if (type === 'remote') state.tz = tz;
+      if (!firstDay) return done({ ok: true, type, type_ar: TYPE_AR[type], found: false, days: [], note_ar: 'لا مواعيد متاحة في الأيام القادمة.' });
+      const items = firstDay.slots.slice(0, 3).map((x) => x.s);
+      state.focus = { type, tz, date: firstDay.date };
+      return done({ ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar, found: false, nothing_at_requested_time: true, earliest: items.map((x) => slotOut(tz, x)), card: slotCard(type, tz, items, 'أقرب المواعيد المتاحة (' + firstDay.label_ar + '):'), note_ar: 'لا يوجد موعد متاح في الوقت الذي طلبه المريض (اليوم انتهت مواعيده أو لا مواعيد فيه). أُرفقت أزرار بأقرب المواعيد المتاحة؛ قل ذلك بجملة قصيرة واذكر اليوم.' });
+    }
     if (type === 'remote') state.tz = tz;
     const hasBooking = (state.existing || []).some((b) => new Date(b.start).getTime() > NOW.getTime());
     const base = { ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar };
     if (r.pick && r.pick.found) {
-      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar };
+      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar, note: type === 'remote' ? S(r.timezone_note_ar) : '' };
       return done(Object.assign(base, { found: true, slot: slotOut(tz, r.pick.s), next_ar: hasBooking ? 'للمريض موعد قائم: لنقله إلى هذا الوقت استدع propose_move (اترك when فارغًا).' : 'الوقت متاح ومحفوظ. إن كان الاسم الأول واسم العائلة والجنس معروفة فاستدع propose_booking الآن، وإلا فاطلب الناقص.' }));
     }
     if (r.pick && Array.isArray(r.pick.nearest) && r.pick.nearest.length) {
@@ -236,9 +249,9 @@ function step(ctx, state0, R) {
     const up = upcoming(r); rememberExisting(up);
     if (up.length) return fail('existing_booking', 'للمريض موعد قائم ولا يُحجز له موعد ثانٍ. لنقل الموعد استدع propose_move، ولتأخيره أو تقديمه بمقدار propose_shift، ولتحويل نوعه propose_switch، ولإلغائه propose_cancel.', { existing: describe(up[0]) });
     const f = state.focus, n = names();
-    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(f.tz, f.s);
-    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + NL + 'باسم ' + n.first + ' ' + n.last + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + (f.type === 'remote' && f.note ? (NL + f.note) : '') + NL + 'باسم ' + n.first + ' ' + n.last + (n.notes ? (NL + 'سبب الزيارة: ' + n.notes.slice(0, 160)) : '') + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_move / propose_shift
@@ -312,17 +325,17 @@ function step(ctx, state0, R) {
     if (new Date(b.start).getTime() < NOW.getTime() + 50 * 60000) return fail('too_close', 'الموعد قريب جدًا (أقل من ٤٥ دقيقة) ولا يمكن تحويله الآن من المحادثة. وجّه المريض للاتصال بالعيادة على ' + RECEPTION + '.', { existing: describe(b) });
     const n = names();
     if (n.missing.length) return fail('missing_details', 'لتحويل الموعد يُعاد حجزه بالنوع الجديد ويلزم لذلك: ' + n.missing.join('، ') + '. اطلبها من المريض ثم أعد استدعاء propose_switch.', { existing: describe(b) });
-    let tz = 'Asia/Amman';
+    let tz = 'Asia/Amman', zoneNote = '';
     if (to === 'remote') {
       if (R.length === 1) { const day = ymdIn(b.timezone || 'Asia/Amman', new Date(b.start)); return engine({ action: 'slots', type: 'remote', from: day, to: day, hint: S(a.hint), timezone: state.tz || '' }); }
       const r = R[1] || {};
       if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء propose_switch مع إجابته في hint.' });
       if (!r.ok) return engineFail(r);
-      tz = r.timezone || 'Asia/Amman'; state.tz = tz;
+      tz = r.timezone || 'Asia/Amman'; state.tz = tz; zoneNote = S(r.timezone_note_ar);
     }
-    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(tz, b.start);
-    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + (zoneNote ? (NL + zoneNote) : '') + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_cancel
@@ -349,7 +362,7 @@ function step(ctx, state0, R) {
     if (R.length === 0) {
       if (NOW.getTime() - new Date(p.at).getTime() > 30 * 60000) { state.pending = null; return fail('expired', 'انتهت صلاحية طلب التأكيد (مرّ أكثر من ٣٠ دقيقة). أعد العرض على المريض من جديد.'); }
       if (!(btn === 'confirm:yes' || saidYes(ctx.user_text))) return fail('not_confirmed', 'المريض لم يؤكد بعد: لا يُنفَّذ شيء إلا بضغط زر التأكيد أو بكتابة نعم صريحة في رسالته الأخيرة. بطاقة التأكيد ما زالت عنده.');
-      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       if (p.kind === 'reschedule') return engine({ action: 'reschedule', uid: p.uid, type: p.type, start_iso: p.s, timezone: p.tz });
       if (p.kind === 'cancel' || p.kind === 'switch') return engine({ action: 'cancel', uid: p.uid, type: p.kind === 'switch' ? p.from_type : p.type });
       state.pending = null; return fail('unknown_pending', 'إجراء غير معروف.');
@@ -376,10 +389,10 @@ function step(ctx, state0, R) {
     }
     if (p.kind === 'switch') {
       if (!r.ok) { state.pending = null; return engineFail(r); }
-      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r2 = R[1] || {};
       if (r2.ok) { state.pending = null; state.focus = null; state.existing = [{ uid: r2.uid, start: p.s, type: p.type, timezone: p.tz }]; return done({ ok: true, done: 'switched', uid: r2.uid, message_ar: 'تم تحويل موعدك إلى ' + TYPE_AR[p.type] + ': ' + o.day + ' الساعة ' + o.time + '. ستصلك رسالة تأكيد على واتساب.' + TAIL }); }
-      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r3 = R[2] || {}; state.pending = null;
       if (r3.ok) { state.existing = [{ uid: r3.uid, start: p.s, type: p.from_type, timezone: p.old_tz }]; return fail('switch_failed_restored', 'تعذّر تحويل الموعد إلى ' + TYPE_AR[p.type] + '، وأُعيد موعدك الأصلي كما كان (' + TYPE_AR[p.from_type] + '، ' + o.day + ' الساعة ' + o.time + ').'); }
       state.existing = [];
@@ -409,7 +422,7 @@ let state = null;
 for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:agent') { try { state = JSON.parse(m.text); } catch (e) { state = null; } } }
 const T = (v) => (v == null ? '' : String(v));
 const ctx = { tool: T(inp.tool), phone: T(inp.phone), user_text: T(inp.user_text), button: T(inp.button), now: new Date().toISOString(),
-  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
+  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), notes: T(inp.notes), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
 const R = [];
 
 let out;
@@ -486,7 +499,7 @@ const step2 = node({
     name: 'Step 2',
     parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Agent Tools — the pure decision function behind every tool of the WhatsApp agent (Scope A3′).
 // step(ctx, state, R) is called once before any engine call and again after each engine result.
-// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, offset, to, body, options}, now }
+// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, notes, offset, to, body, options}, now }
 // state the patient's meta:agent record (or null)
 // R     results of the engine calls made so far, in order (Dads Clinic-Booking Tools: slots | book | bookings | cancel | reschedule)
 // Returns { call: {...engine inputs} } or { done: { result, state } }. No $ access inside; no network.
@@ -572,8 +585,9 @@ function step(ctx, state0, R) {
   function names() {
     const first = S(a.first_name) || S(state.patient.first), last = S(a.last_name) || S(state.patient.last), g = gender(a.gender) || S(state.patient.gender);
     if (first) state.patient.first = first; if (last) state.patient.last = last; if (g) state.patient.gender = g;
+    if (S(a.notes)) state.patient.notes = S(a.notes).slice(0, 400);
     const missing = []; if (!first) missing.push('الاسم الأول'); if (!last) missing.push('اسم العائلة'); if (!g) missing.push('الجنس (ذكر أم أنثى)');
-    return { first, last, g, missing };
+    return { first, last, g, missing, notes: S(state.patient.notes) };
   }
   const btnSlot = btn.indexOf('slot:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', iso: btn.split(':').slice(2).join(':') } : null;
   const btnDay = btn.indexOf('day:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', ymd: btn.split(':')[2] } : null;
@@ -593,11 +607,22 @@ function step(ctx, state0, R) {
     if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء find_slots مع إجابته في hint.' });
     if (!r.ok) return engineFail(r);
     const tz = r.timezone || 'Asia/Amman'; const type = r.type === 'remote' ? 'remote' : 'clinic';
+    // a time counted from now ("in an hour") on a day with nothing left: read the coming days and offer the earliest slots
+    const nothingToday = r.pick && !r.pick.found && !(Array.isArray(r.pick.nearest) && r.pick.nearest.length) && isRelative(S(a.when));
+    if (nothingToday && R.length === 1) return engine({ action: 'slots', type, hint: S(a.hint), timezone: type === 'remote' && state.tz ? state.tz : '' });
+    if (nothingToday) {
+      const r2 = R[1] || {}; const firstDay = (r2.ok && Array.isArray(r2.days) ? r2.days : []).filter((d) => d.slots && d.slots.length)[0];
+      if (type === 'remote') state.tz = tz;
+      if (!firstDay) return done({ ok: true, type, type_ar: TYPE_AR[type], found: false, days: [], note_ar: 'لا مواعيد متاحة في الأيام القادمة.' });
+      const items = firstDay.slots.slice(0, 3).map((x) => x.s);
+      state.focus = { type, tz, date: firstDay.date };
+      return done({ ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar, found: false, nothing_at_requested_time: true, earliest: items.map((x) => slotOut(tz, x)), card: slotCard(type, tz, items, 'أقرب المواعيد المتاحة (' + firstDay.label_ar + '):'), note_ar: 'لا يوجد موعد متاح في الوقت الذي طلبه المريض (اليوم انتهت مواعيده أو لا مواعيد فيه). أُرفقت أزرار بأقرب المواعيد المتاحة؛ قل ذلك بجملة قصيرة واذكر اليوم.' });
+    }
     if (type === 'remote') state.tz = tz;
     const hasBooking = (state.existing || []).some((b) => new Date(b.start).getTime() > NOW.getTime());
     const base = { ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar };
     if (r.pick && r.pick.found) {
-      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar };
+      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar, note: type === 'remote' ? S(r.timezone_note_ar) : '' };
       return done(Object.assign(base, { found: true, slot: slotOut(tz, r.pick.s), next_ar: hasBooking ? 'للمريض موعد قائم: لنقله إلى هذا الوقت استدع propose_move (اترك when فارغًا).' : 'الوقت متاح ومحفوظ. إن كان الاسم الأول واسم العائلة والجنس معروفة فاستدع propose_booking الآن، وإلا فاطلب الناقص.' }));
     }
     if (r.pick && Array.isArray(r.pick.nearest) && r.pick.nearest.length) {
@@ -639,9 +664,9 @@ function step(ctx, state0, R) {
     const up = upcoming(r); rememberExisting(up);
     if (up.length) return fail('existing_booking', 'للمريض موعد قائم ولا يُحجز له موعد ثانٍ. لنقل الموعد استدع propose_move، ولتأخيره أو تقديمه بمقدار propose_shift، ولتحويل نوعه propose_switch، ولإلغائه propose_cancel.', { existing: describe(up[0]) });
     const f = state.focus, n = names();
-    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(f.tz, f.s);
-    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + NL + 'باسم ' + n.first + ' ' + n.last + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + (f.type === 'remote' && f.note ? (NL + f.note) : '') + NL + 'باسم ' + n.first + ' ' + n.last + (n.notes ? (NL + 'سبب الزيارة: ' + n.notes.slice(0, 160)) : '') + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_move / propose_shift
@@ -715,17 +740,17 @@ function step(ctx, state0, R) {
     if (new Date(b.start).getTime() < NOW.getTime() + 50 * 60000) return fail('too_close', 'الموعد قريب جدًا (أقل من ٤٥ دقيقة) ولا يمكن تحويله الآن من المحادثة. وجّه المريض للاتصال بالعيادة على ' + RECEPTION + '.', { existing: describe(b) });
     const n = names();
     if (n.missing.length) return fail('missing_details', 'لتحويل الموعد يُعاد حجزه بالنوع الجديد ويلزم لذلك: ' + n.missing.join('، ') + '. اطلبها من المريض ثم أعد استدعاء propose_switch.', { existing: describe(b) });
-    let tz = 'Asia/Amman';
+    let tz = 'Asia/Amman', zoneNote = '';
     if (to === 'remote') {
       if (R.length === 1) { const day = ymdIn(b.timezone || 'Asia/Amman', new Date(b.start)); return engine({ action: 'slots', type: 'remote', from: day, to: day, hint: S(a.hint), timezone: state.tz || '' }); }
       const r = R[1] || {};
       if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء propose_switch مع إجابته في hint.' });
       if (!r.ok) return engineFail(r);
-      tz = r.timezone || 'Asia/Amman'; state.tz = tz;
+      tz = r.timezone || 'Asia/Amman'; state.tz = tz; zoneNote = S(r.timezone_note_ar);
     }
-    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(tz, b.start);
-    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + (zoneNote ? (NL + zoneNote) : '') + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_cancel
@@ -752,7 +777,7 @@ function step(ctx, state0, R) {
     if (R.length === 0) {
       if (NOW.getTime() - new Date(p.at).getTime() > 30 * 60000) { state.pending = null; return fail('expired', 'انتهت صلاحية طلب التأكيد (مرّ أكثر من ٣٠ دقيقة). أعد العرض على المريض من جديد.'); }
       if (!(btn === 'confirm:yes' || saidYes(ctx.user_text))) return fail('not_confirmed', 'المريض لم يؤكد بعد: لا يُنفَّذ شيء إلا بضغط زر التأكيد أو بكتابة نعم صريحة في رسالته الأخيرة. بطاقة التأكيد ما زالت عنده.');
-      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       if (p.kind === 'reschedule') return engine({ action: 'reschedule', uid: p.uid, type: p.type, start_iso: p.s, timezone: p.tz });
       if (p.kind === 'cancel' || p.kind === 'switch') return engine({ action: 'cancel', uid: p.uid, type: p.kind === 'switch' ? p.from_type : p.type });
       state.pending = null; return fail('unknown_pending', 'إجراء غير معروف.');
@@ -779,10 +804,10 @@ function step(ctx, state0, R) {
     }
     if (p.kind === 'switch') {
       if (!r.ok) { state.pending = null; return engineFail(r); }
-      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r2 = R[1] || {};
       if (r2.ok) { state.pending = null; state.focus = null; state.existing = [{ uid: r2.uid, start: p.s, type: p.type, timezone: p.tz }]; return done({ ok: true, done: 'switched', uid: r2.uid, message_ar: 'تم تحويل موعدك إلى ' + TYPE_AR[p.type] + ': ' + o.day + ' الساعة ' + o.time + '. ستصلك رسالة تأكيد على واتساب.' + TAIL }); }
-      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r3 = R[2] || {}; state.pending = null;
       if (r3.ok) { state.existing = [{ uid: r3.uid, start: p.s, type: p.from_type, timezone: p.old_tz }]; return fail('switch_failed_restored', 'تعذّر تحويل الموعد إلى ' + TYPE_AR[p.type] + '، وأُعيد موعدك الأصلي كما كان (' + TYPE_AR[p.from_type] + '، ' + o.day + ' الساعة ' + o.time + ').'); }
       state.existing = [];
@@ -812,7 +837,7 @@ let state = null;
 for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:agent') { try { state = JSON.parse(m.text); } catch (e) { state = null; } } }
 const T = (v) => (v == null ? '' : String(v));
 const ctx = { tool: T(inp.tool), phone: T(inp.phone), user_text: T(inp.user_text), button: T(inp.button), now: new Date().toISOString(),
-  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
+  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), notes: T(inp.notes), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
 const R = [];
 R.push($('Call 1').first().json || {});
 
@@ -890,7 +915,7 @@ const step3 = node({
     name: 'Step 3',
     parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Agent Tools — the pure decision function behind every tool of the WhatsApp agent (Scope A3′).
 // step(ctx, state, R) is called once before any engine call and again after each engine result.
-// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, offset, to, body, options}, now }
+// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, notes, offset, to, body, options}, now }
 // state the patient's meta:agent record (or null)
 // R     results of the engine calls made so far, in order (Dads Clinic-Booking Tools: slots | book | bookings | cancel | reschedule)
 // Returns { call: {...engine inputs} } or { done: { result, state } }. No $ access inside; no network.
@@ -976,8 +1001,9 @@ function step(ctx, state0, R) {
   function names() {
     const first = S(a.first_name) || S(state.patient.first), last = S(a.last_name) || S(state.patient.last), g = gender(a.gender) || S(state.patient.gender);
     if (first) state.patient.first = first; if (last) state.patient.last = last; if (g) state.patient.gender = g;
+    if (S(a.notes)) state.patient.notes = S(a.notes).slice(0, 400);
     const missing = []; if (!first) missing.push('الاسم الأول'); if (!last) missing.push('اسم العائلة'); if (!g) missing.push('الجنس (ذكر أم أنثى)');
-    return { first, last, g, missing };
+    return { first, last, g, missing, notes: S(state.patient.notes) };
   }
   const btnSlot = btn.indexOf('slot:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', iso: btn.split(':').slice(2).join(':') } : null;
   const btnDay = btn.indexOf('day:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', ymd: btn.split(':')[2] } : null;
@@ -997,11 +1023,22 @@ function step(ctx, state0, R) {
     if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء find_slots مع إجابته في hint.' });
     if (!r.ok) return engineFail(r);
     const tz = r.timezone || 'Asia/Amman'; const type = r.type === 'remote' ? 'remote' : 'clinic';
+    // a time counted from now ("in an hour") on a day with nothing left: read the coming days and offer the earliest slots
+    const nothingToday = r.pick && !r.pick.found && !(Array.isArray(r.pick.nearest) && r.pick.nearest.length) && isRelative(S(a.when));
+    if (nothingToday && R.length === 1) return engine({ action: 'slots', type, hint: S(a.hint), timezone: type === 'remote' && state.tz ? state.tz : '' });
+    if (nothingToday) {
+      const r2 = R[1] || {}; const firstDay = (r2.ok && Array.isArray(r2.days) ? r2.days : []).filter((d) => d.slots && d.slots.length)[0];
+      if (type === 'remote') state.tz = tz;
+      if (!firstDay) return done({ ok: true, type, type_ar: TYPE_AR[type], found: false, days: [], note_ar: 'لا مواعيد متاحة في الأيام القادمة.' });
+      const items = firstDay.slots.slice(0, 3).map((x) => x.s);
+      state.focus = { type, tz, date: firstDay.date };
+      return done({ ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar, found: false, nothing_at_requested_time: true, earliest: items.map((x) => slotOut(tz, x)), card: slotCard(type, tz, items, 'أقرب المواعيد المتاحة (' + firstDay.label_ar + '):'), note_ar: 'لا يوجد موعد متاح في الوقت الذي طلبه المريض (اليوم انتهت مواعيده أو لا مواعيد فيه). أُرفقت أزرار بأقرب المواعيد المتاحة؛ قل ذلك بجملة قصيرة واذكر اليوم.' });
+    }
     if (type === 'remote') state.tz = tz;
     const hasBooking = (state.existing || []).some((b) => new Date(b.start).getTime() > NOW.getTime());
     const base = { ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar };
     if (r.pick && r.pick.found) {
-      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar };
+      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar, note: type === 'remote' ? S(r.timezone_note_ar) : '' };
       return done(Object.assign(base, { found: true, slot: slotOut(tz, r.pick.s), next_ar: hasBooking ? 'للمريض موعد قائم: لنقله إلى هذا الوقت استدع propose_move (اترك when فارغًا).' : 'الوقت متاح ومحفوظ. إن كان الاسم الأول واسم العائلة والجنس معروفة فاستدع propose_booking الآن، وإلا فاطلب الناقص.' }));
     }
     if (r.pick && Array.isArray(r.pick.nearest) && r.pick.nearest.length) {
@@ -1043,9 +1080,9 @@ function step(ctx, state0, R) {
     const up = upcoming(r); rememberExisting(up);
     if (up.length) return fail('existing_booking', 'للمريض موعد قائم ولا يُحجز له موعد ثانٍ. لنقل الموعد استدع propose_move، ولتأخيره أو تقديمه بمقدار propose_shift، ولتحويل نوعه propose_switch، ولإلغائه propose_cancel.', { existing: describe(up[0]) });
     const f = state.focus, n = names();
-    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(f.tz, f.s);
-    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + NL + 'باسم ' + n.first + ' ' + n.last + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + (f.type === 'remote' && f.note ? (NL + f.note) : '') + NL + 'باسم ' + n.first + ' ' + n.last + (n.notes ? (NL + 'سبب الزيارة: ' + n.notes.slice(0, 160)) : '') + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_move / propose_shift
@@ -1119,17 +1156,17 @@ function step(ctx, state0, R) {
     if (new Date(b.start).getTime() < NOW.getTime() + 50 * 60000) return fail('too_close', 'الموعد قريب جدًا (أقل من ٤٥ دقيقة) ولا يمكن تحويله الآن من المحادثة. وجّه المريض للاتصال بالعيادة على ' + RECEPTION + '.', { existing: describe(b) });
     const n = names();
     if (n.missing.length) return fail('missing_details', 'لتحويل الموعد يُعاد حجزه بالنوع الجديد ويلزم لذلك: ' + n.missing.join('، ') + '. اطلبها من المريض ثم أعد استدعاء propose_switch.', { existing: describe(b) });
-    let tz = 'Asia/Amman';
+    let tz = 'Asia/Amman', zoneNote = '';
     if (to === 'remote') {
       if (R.length === 1) { const day = ymdIn(b.timezone || 'Asia/Amman', new Date(b.start)); return engine({ action: 'slots', type: 'remote', from: day, to: day, hint: S(a.hint), timezone: state.tz || '' }); }
       const r = R[1] || {};
       if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء propose_switch مع إجابته في hint.' });
       if (!r.ok) return engineFail(r);
-      tz = r.timezone || 'Asia/Amman'; state.tz = tz;
+      tz = r.timezone || 'Asia/Amman'; state.tz = tz; zoneNote = S(r.timezone_note_ar);
     }
-    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(tz, b.start);
-    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + (zoneNote ? (NL + zoneNote) : '') + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_cancel
@@ -1156,7 +1193,7 @@ function step(ctx, state0, R) {
     if (R.length === 0) {
       if (NOW.getTime() - new Date(p.at).getTime() > 30 * 60000) { state.pending = null; return fail('expired', 'انتهت صلاحية طلب التأكيد (مرّ أكثر من ٣٠ دقيقة). أعد العرض على المريض من جديد.'); }
       if (!(btn === 'confirm:yes' || saidYes(ctx.user_text))) return fail('not_confirmed', 'المريض لم يؤكد بعد: لا يُنفَّذ شيء إلا بضغط زر التأكيد أو بكتابة نعم صريحة في رسالته الأخيرة. بطاقة التأكيد ما زالت عنده.');
-      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       if (p.kind === 'reschedule') return engine({ action: 'reschedule', uid: p.uid, type: p.type, start_iso: p.s, timezone: p.tz });
       if (p.kind === 'cancel' || p.kind === 'switch') return engine({ action: 'cancel', uid: p.uid, type: p.kind === 'switch' ? p.from_type : p.type });
       state.pending = null; return fail('unknown_pending', 'إجراء غير معروف.');
@@ -1183,10 +1220,10 @@ function step(ctx, state0, R) {
     }
     if (p.kind === 'switch') {
       if (!r.ok) { state.pending = null; return engineFail(r); }
-      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r2 = R[1] || {};
       if (r2.ok) { state.pending = null; state.focus = null; state.existing = [{ uid: r2.uid, start: p.s, type: p.type, timezone: p.tz }]; return done({ ok: true, done: 'switched', uid: r2.uid, message_ar: 'تم تحويل موعدك إلى ' + TYPE_AR[p.type] + ': ' + o.day + ' الساعة ' + o.time + '. ستصلك رسالة تأكيد على واتساب.' + TAIL }); }
-      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r3 = R[2] || {}; state.pending = null;
       if (r3.ok) { state.existing = [{ uid: r3.uid, start: p.s, type: p.from_type, timezone: p.old_tz }]; return fail('switch_failed_restored', 'تعذّر تحويل الموعد إلى ' + TYPE_AR[p.type] + '، وأُعيد موعدك الأصلي كما كان (' + TYPE_AR[p.from_type] + '، ' + o.day + ' الساعة ' + o.time + ').'); }
       state.existing = [];
@@ -1216,7 +1253,7 @@ let state = null;
 for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:agent') { try { state = JSON.parse(m.text); } catch (e) { state = null; } } }
 const T = (v) => (v == null ? '' : String(v));
 const ctx = { tool: T(inp.tool), phone: T(inp.phone), user_text: T(inp.user_text), button: T(inp.button), now: new Date().toISOString(),
-  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
+  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), notes: T(inp.notes), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
 const R = [];
 R.push($('Call 1').first().json || {});
 R.push($('Call 2').first().json || {});
@@ -1295,7 +1332,7 @@ const step4 = node({
     name: 'Step 4',
     parameters: { mode: 'runOnceForAllItems', language: 'javaScript', jsCode: `// Agent Tools — the pure decision function behind every tool of the WhatsApp agent (Scope A3′).
 // step(ctx, state, R) is called once before any engine call and again after each engine result.
-// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, offset, to, body, options}, now }
+// ctx   { tool, phone, user_text, button, a: {type, when, hint, first_name, last_name, gender, notes, offset, to, body, options}, now }
 // state the patient's meta:agent record (or null)
 // R     results of the engine calls made so far, in order (Dads Clinic-Booking Tools: slots | book | bookings | cancel | reschedule)
 // Returns { call: {...engine inputs} } or { done: { result, state } }. No $ access inside; no network.
@@ -1381,8 +1418,9 @@ function step(ctx, state0, R) {
   function names() {
     const first = S(a.first_name) || S(state.patient.first), last = S(a.last_name) || S(state.patient.last), g = gender(a.gender) || S(state.patient.gender);
     if (first) state.patient.first = first; if (last) state.patient.last = last; if (g) state.patient.gender = g;
+    if (S(a.notes)) state.patient.notes = S(a.notes).slice(0, 400);
     const missing = []; if (!first) missing.push('الاسم الأول'); if (!last) missing.push('اسم العائلة'); if (!g) missing.push('الجنس (ذكر أم أنثى)');
-    return { first, last, g, missing };
+    return { first, last, g, missing, notes: S(state.patient.notes) };
   }
   const btnSlot = btn.indexOf('slot:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', iso: btn.split(':').slice(2).join(':') } : null;
   const btnDay = btn.indexOf('day:') === 0 ? { type: btn.split(':')[1] === 'remote' ? 'remote' : 'clinic', ymd: btn.split(':')[2] } : null;
@@ -1402,11 +1440,22 @@ function step(ctx, state0, R) {
     if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء find_slots مع إجابته في hint.' });
     if (!r.ok) return engineFail(r);
     const tz = r.timezone || 'Asia/Amman'; const type = r.type === 'remote' ? 'remote' : 'clinic';
+    // a time counted from now ("in an hour") on a day with nothing left: read the coming days and offer the earliest slots
+    const nothingToday = r.pick && !r.pick.found && !(Array.isArray(r.pick.nearest) && r.pick.nearest.length) && isRelative(S(a.when));
+    if (nothingToday && R.length === 1) return engine({ action: 'slots', type, hint: S(a.hint), timezone: type === 'remote' && state.tz ? state.tz : '' });
+    if (nothingToday) {
+      const r2 = R[1] || {}; const firstDay = (r2.ok && Array.isArray(r2.days) ? r2.days : []).filter((d) => d.slots && d.slots.length)[0];
+      if (type === 'remote') state.tz = tz;
+      if (!firstDay) return done({ ok: true, type, type_ar: TYPE_AR[type], found: false, days: [], note_ar: 'لا مواعيد متاحة في الأيام القادمة.' });
+      const items = firstDay.slots.slice(0, 3).map((x) => x.s);
+      state.focus = { type, tz, date: firstDay.date };
+      return done({ ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar, found: false, nothing_at_requested_time: true, earliest: items.map((x) => slotOut(tz, x)), card: slotCard(type, tz, items, 'أقرب المواعيد المتاحة (' + firstDay.label_ar + '):'), note_ar: 'لا يوجد موعد متاح في الوقت الذي طلبه المريض (اليوم انتهت مواعيده أو لا مواعيد فيه). أُرفقت أزرار بأقرب المواعيد المتاحة؛ قل ذلك بجملة قصيرة واذكر اليوم.' });
+    }
     if (type === 'remote') state.tz = tz;
     const hasBooking = (state.existing || []).some((b) => new Date(b.start).getTime() > NOW.getTime());
     const base = { ok: true, type, type_ar: TYPE_AR[type], times_note_ar: r.timezone_note_ar };
     if (r.pick && r.pick.found) {
-      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar };
+      state.focus = { type, tz, date: r.pick.date, s: r.pick.s, t: r.pick.t, label_ar: r.pick.label_ar, note: type === 'remote' ? S(r.timezone_note_ar) : '' };
       return done(Object.assign(base, { found: true, slot: slotOut(tz, r.pick.s), next_ar: hasBooking ? 'للمريض موعد قائم: لنقله إلى هذا الوقت استدع propose_move (اترك when فارغًا).' : 'الوقت متاح ومحفوظ. إن كان الاسم الأول واسم العائلة والجنس معروفة فاستدع propose_booking الآن، وإلا فاطلب الناقص.' }));
     }
     if (r.pick && Array.isArray(r.pick.nearest) && r.pick.nearest.length) {
@@ -1448,9 +1497,9 @@ function step(ctx, state0, R) {
     const up = upcoming(r); rememberExisting(up);
     if (up.length) return fail('existing_booking', 'للمريض موعد قائم ولا يُحجز له موعد ثانٍ. لنقل الموعد استدع propose_move، ولتأخيره أو تقديمه بمقدار propose_shift، ولتحويل نوعه propose_switch، ولإلغائه propose_cancel.', { existing: describe(up[0]) });
     const f = state.focus, n = names();
-    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'book', type: f.type, s: f.s, tz: f.tz, first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(f.tz, f.s);
-    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + NL + 'باسم ' + n.first + ' ' + n.last + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, proposed: Object.assign({ type_ar: TYPE_AR[f.type] }, o), card: confirmCard('الموعد: ' + TYPE_AR[f.type] + NL + o.day + ' الساعة ' + o.time + (f.type === 'remote' && f.note ? (NL + f.note) : '') + NL + 'باسم ' + n.first + ' ' + n.last + (n.notes ? (NL + 'سبب الزيارة: ' + n.notes.slice(0, 160)) : '') + NL + 'هل تؤكد؟', 'نعم، ثبّت الموعد', 'لا، تراجع'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_move / propose_shift
@@ -1524,17 +1573,17 @@ function step(ctx, state0, R) {
     if (new Date(b.start).getTime() < NOW.getTime() + 50 * 60000) return fail('too_close', 'الموعد قريب جدًا (أقل من ٤٥ دقيقة) ولا يمكن تحويله الآن من المحادثة. وجّه المريض للاتصال بالعيادة على ' + RECEPTION + '.', { existing: describe(b) });
     const n = names();
     if (n.missing.length) return fail('missing_details', 'لتحويل الموعد يُعاد حجزه بالنوع الجديد ويلزم لذلك: ' + n.missing.join('، ') + '. اطلبها من المريض ثم أعد استدعاء propose_switch.', { existing: describe(b) });
-    let tz = 'Asia/Amman';
+    let tz = 'Asia/Amman', zoneNote = '';
     if (to === 'remote') {
       if (R.length === 1) { const day = ymdIn(b.timezone || 'Asia/Amman', new Date(b.start)); return engine({ action: 'slots', type: 'remote', from: day, to: day, hint: S(a.hint), timezone: state.tz || '' }); }
       const r = R[1] || {};
       if (r.needs_hint) return done({ ok: false, error: 'needs_timezone', ask_patient_ar: r.question_ar, note_ar: 'اسأل المريض هذا السؤال كما هو، ثم أعد استدعاء propose_switch مع إجابته في hint.' });
       if (!r.ok) return engineFail(r);
-      tz = r.timezone || 'Asia/Amman'; state.tz = tz;
+      tz = r.timezone || 'Asia/Amman'; state.tz = tz; zoneNote = S(r.timezone_note_ar);
     }
-    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g });
+    setPending({ kind: 'switch', uid: b.uid, from_type: b.type, type: to, s: new Date(b.start).toISOString(), tz, old_tz: b.timezone || 'Asia/Amman', first: n.first, last: n.last, gender: n.g, notes: n.notes });
     const o = slotOut(tz, b.start);
-    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
+    return done({ ok: true, awaiting_confirmation: true, existing: describe(b), proposed: Object.assign({ type_ar: TYPE_AR[to] }, o), card: confirmCard('تحويل موعدك ' + o.day + ' الساعة ' + o.time + (zoneNote ? (NL + zoneNote) : '') + NL + 'من: ' + TYPE_AR[b.type] + NL + 'إلى: ' + TYPE_AR[to] + NL + 'هل تؤكد؟', 'نعم، حوّل الموعد', 'لا، أبقِه'), note_ar: AWAIT });
   }
 
   // ---------------------------------------------------------------- propose_cancel
@@ -1561,7 +1610,7 @@ function step(ctx, state0, R) {
     if (R.length === 0) {
       if (NOW.getTime() - new Date(p.at).getTime() > 30 * 60000) { state.pending = null; return fail('expired', 'انتهت صلاحية طلب التأكيد (مرّ أكثر من ٣٠ دقيقة). أعد العرض على المريض من جديد.'); }
       if (!(btn === 'confirm:yes' || saidYes(ctx.user_text))) return fail('not_confirmed', 'المريض لم يؤكد بعد: لا يُنفَّذ شيء إلا بضغط زر التأكيد أو بكتابة نعم صريحة في رسالته الأخيرة. بطاقة التأكيد ما زالت عنده.');
-      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (p.kind === 'book') return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       if (p.kind === 'reschedule') return engine({ action: 'reschedule', uid: p.uid, type: p.type, start_iso: p.s, timezone: p.tz });
       if (p.kind === 'cancel' || p.kind === 'switch') return engine({ action: 'cancel', uid: p.uid, type: p.kind === 'switch' ? p.from_type : p.type });
       state.pending = null; return fail('unknown_pending', 'إجراء غير معروف.');
@@ -1588,10 +1637,10 @@ function step(ctx, state0, R) {
     }
     if (p.kind === 'switch') {
       if (!r.ok) { state.pending = null; return engineFail(r); }
-      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 1) return engine({ action: 'book', trusted: 'yes', type: p.type, start_iso: p.s, timezone: p.tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r2 = R[1] || {};
       if (r2.ok) { state.pending = null; state.focus = null; state.existing = [{ uid: r2.uid, start: p.s, type: p.type, timezone: p.tz }]; return done({ ok: true, done: 'switched', uid: r2.uid, message_ar: 'تم تحويل موعدك إلى ' + TYPE_AR[p.type] + ': ' + o.day + ' الساعة ' + o.time + '. ستصلك رسالة تأكيد على واتساب.' + TAIL }); }
-      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender });
+      if (R.length === 2) return engine({ action: 'book', trusted: 'yes', type: p.from_type, start_iso: p.s, timezone: p.old_tz, first_name: p.first, last_name: p.last, gender: p.gender, notes: S(p.notes) });
       const r3 = R[2] || {}; state.pending = null;
       if (r3.ok) { state.existing = [{ uid: r3.uid, start: p.s, type: p.from_type, timezone: p.old_tz }]; return fail('switch_failed_restored', 'تعذّر تحويل الموعد إلى ' + TYPE_AR[p.type] + '، وأُعيد موعدك الأصلي كما كان (' + TYPE_AR[p.from_type] + '، ' + o.day + ' الساعة ' + o.time + ').'); }
       state.existing = [];
@@ -1621,7 +1670,7 @@ let state = null;
 for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:agent') { try { state = JSON.parse(m.text); } catch (e) { state = null; } } }
 const T = (v) => (v == null ? '' : String(v));
 const ctx = { tool: T(inp.tool), phone: T(inp.phone), user_text: T(inp.user_text), button: T(inp.button), now: new Date().toISOString(),
-  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
+  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), notes: T(inp.notes), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
 const R = [];
 R.push($('Call 1').first().json || {});
 R.push($('Call 2').first().json || {});

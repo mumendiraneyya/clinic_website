@@ -7,7 +7,7 @@ const dAr = (s) => new Intl.DateTimeFormat('ar-u-nu-arab', { timeZone: 'Asia/Amm
 function daySlots(day) { const out = []; for (let h = 10; h < 14; h++) for (const m of [0, 20, 40]) { const s = iso(h, m, day); if (!world.bookings.some((b) => b.start === s)) out.push({ s, t: tAr(s), h }); } return out; }
 function engine(c) {
   if (c.action === 'bookings') return { ok: true, count: world.bookings.length, bookings: world.bookings.map((b) => Object.assign({ timezone: 'Asia/Amman', when_ar: 'x', starts_in_minutes: 0 }, b)) };
-  if (c.action === 'book') { const b = { uid: 'u' + (world.bookings.length + 1) + Math.random().toString(36).slice(2, 5), start: c.start_iso, type: c.type }; if (world.failBook === c.type) return { ok: false, error: 'booking_failed', error_ar: 'فشل' }; world.bookings.push(b); return { ok: true, uid: b.uid }; }
+  if (c.action === 'book') { world.lastNotes = c.notes; const b = { uid: 'u' + (world.bookings.length + 1) + Math.random().toString(36).slice(2, 5), start: c.start_iso, type: c.type }; if (world.failBook === c.type) return { ok: false, error: 'booking_failed', error_ar: 'فشل' }; world.bookings.push(b); return { ok: true, uid: b.uid }; }
   if (c.action === 'cancel') { world.bookings = world.bookings.filter((b) => b.uid !== c.uid); return { ok: true, action: 'cancel' }; }
   if (c.action === 'reschedule') { const b = world.bookings.find((x) => x.uid === c.uid); b.start = c.start_iso; b.uid = b.uid + 'r'; return { ok: true, uid: b.uid }; }
   if (c.action === 'slots') {
@@ -36,10 +36,10 @@ r = run('find_slots', { when: 'بكرة' }); // fake engine: no pick parse -> ne
 r = run('find_slots', { when: '13:20' }); assert(r.found, 'found 13:20');
 r = run('propose_booking', {}); assert(r.error === 'missing_details', 'missing details');
 r = run('commit', {}, 'نعم'); assert(r.error === 'nothing_pending', 'no pending yet');
-r = run('propose_booking', { first_name: 'عروة', last_name: 'ديرانية', gender: 'رجال' }); assert(r.awaiting_confirmation && r.card, 'confirm card');
+r = run('propose_booking', { first_name: 'عروة', last_name: 'ديرانية', gender: 'رجال', notes: 'ألم في البطن' }); assert(r.awaiting_confirmation && r.card, 'confirm card'); assert(state.pending.notes === 'ألم في البطن', 'notes kept in pending');
 r = run('commit', {}, 'طيب بس سؤال'); assert(r.error === 'not_confirmed', 'guard holds without yes');
 assert(world.bookings.length === 0, 'nothing booked before confirm');
-r = run('commit', {}, '', 'confirm:yes'); assert(r.done === 'booked' && world.bookings.length === 1, 'booked on tap');
+r = run('commit', {}, '', 'confirm:yes'); assert(r.done === 'booked' && world.bookings.length === 1, 'booked on tap'); assert(world.lastNotes === 'ألم في البطن', 'notes reach the engine');
 r = run('propose_booking', {}); assert(r.error === 'no_slot' || r.error === 'existing_booking', 'no second booking');
 r = run('my_booking'); assert(r.count === 1, 'one booking');
 r = run('propose_shift', { offset: 'ساعة بعدين' }); assert(r.error !== undefined || r.awaiting_confirmation, 'shift'); console.log('    proposed', JSON.stringify(r.proposed), 'exact', r.exact);

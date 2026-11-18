@@ -164,7 +164,7 @@ return [{ json: { phone: p.phone, history: JSON.stringify(keep) } }];""", (640, 
     return t
 
 # =============================================================================================== agent tools
-TOOL_IN = ['tool', 'phone', 'user_text', 'button', 'type', 'when', 'hint', 'first_name', 'last_name', 'gender', 'offset', 'to', 'body', 'options']
+TOOL_IN = ['tool', 'phone', 'user_text', 'button', 'type', 'when', 'hint', 'first_name', 'last_name', 'gender', 'notes', 'offset', 'to', 'body', 'options']
 ENGINE_IN = ['action', 'phone', 'type', 'from', 'to', 'hint', 'pick', 'timezone', 'start_iso', 'first_name', 'last_name', 'gender', 'notes', 'trusted', 'uid']
 
 def step_code(k):
@@ -178,7 +178,7 @@ let state = null;
 for (const m of history) { if (m && m.role === 'meta' && m.wamid === 'meta:agent') { try { state = JSON.parse(m.text); } catch (e) { state = null; } } }
 const T = (v) => (v == null ? '' : String(v));
 const ctx = { tool: T(inp.tool), phone: T(inp.phone), user_text: T(inp.user_text), button: T(inp.button), now: new Date().toISOString(),
-  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
+  a: { type: T(inp.type), when: T(inp.when), hint: T(inp.hint), first_name: T(inp.first_name), last_name: T(inp.last_name), gender: T(inp.gender), notes: T(inp.notes), offset: T(inp.offset), to: T(inp.to), body: T(inp.body), options: T(inp.options) } };
 const R = [];
 """
     for i in range(1, k):
@@ -308,7 +308,8 @@ AGENT_TOOLS = [
     ('propose_booking', 'يعرض على المريض بطاقة تأكيد لحجز الوقت المختار (الذي وجدته find_slots). لا يحجز شيئًا. يحتاج الاسم الأول واسم العائلة والجنس؛ ما كان معروفًا من قبل يُستعمل تلقائيًا.', {
         'first_name': ('الاسم الأول للمريض إن ذكره؛ وإلا فارغ', ''),
         'last_name': ('اسم العائلة إن ذكره؛ وإلا فارغ', ''),
-        'gender': ('ذكر أو أنثى إن ذكره المريض أو كان واضحًا من كلامه؛ وإلا فارغ', '')}),
+        'gender': ('ذكر أو أنثى إن ذكره المريض أو كان واضحًا من كلامه؛ وإلا فارغ', ''),
+        'notes': ('سبب الزيارة كما ذكره المريض في المحادثة، بجملة قصيرة وبكلماته (مثل: ألم في البطن منذ يومين)، ليقرأه الطبيب قبل الموعد. دون تشخيص أو استنتاج منك. فارغ إن لم يذكر سببًا', '')}),
     ('propose_move', 'يعرض بطاقة تأكيد لنقل موعد المريض القائم إلى يوم أو وقت آخر يسميه. لا ينقل شيئًا. وقت بلا يوم يُفهم في يوم موعده الحالي.', {
         'when': ('كلام المريض عن اليوم و/أو الوقت الجديد كما كتبه؛ فارغ عندما يضغط زر وقت أو عندما يكون الوقت قد وُجد للتو عبر find_slots', '')}),
     ('propose_shift', 'يعرض تأخير أو تقديم موعد المريض القائم بمقدار يسميه (ساعة بعدين، نص ساعة قبل، شوي بعدين). يحسب الوقت الجديد بنفسه ويعرض بطاقة تأكيد أو أزرارًا بالأقرب. لا ينقل شيئًا.', {
@@ -318,6 +319,7 @@ AGENT_TOOLS = [
         'first_name': ('الاسم الأول إن ذكره؛ وإلا فارغ', ''),
         'last_name': ('اسم العائلة إن ذكره؛ وإلا فارغ', ''),
         'gender': ('ذكر أو أنثى إن عُرف؛ وإلا فارغ', ''),
+        'notes': ('سبب الزيارة كما ذكره المريض في المحادثة، بجملة قصيرة وبكلماته (مثل: ألم في البطن منذ يومين)، ليقرأه الطبيب قبل الموعد. دون تشخيص أو استنتاج منك. فارغ إن لم يذكر سببًا', ''),
         'hint': ('إجابة المريض عن سؤال التوقيت إن سُئل؛ وإلا فارغ', '')}),
     ('propose_cancel', 'يعرض بطاقة تأكيد لإلغاء موعد المريض القائم. لا يلغي شيئًا.', {}),
     ('commit', 'ينفّذ الإجراء المعروض في بطاقة التأكيد (حجز، نقل، تحويل، إلغاء). استدعها فقط عندما يكتب المريض موافقة صريحة (نعم، أكيد، تمام، موافق) على بطاقة تأكيد معروضة؛ الأداة ترفض إن لم يكن قد وافق. ضغط زر التأكيد يُنفَّذ تلقائيًا دون استدعائك.', {}),
