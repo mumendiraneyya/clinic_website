@@ -1,3 +1,10 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(ssh n8n.proxmox:*)",
+      "Bash(ssh n8n:*)",
+      "Bash(ssh root@n8n:*)"
+    ]
+  },
   "autoMemory": false
 }

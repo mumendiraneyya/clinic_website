@@ -286,7 +286,57 @@ config (put multiline `jsCode` in **backtick literals**, not `[...].join('\n')`)
 
 ---
 
-## Next: Scope A3 — the agent harness on Flowise (pinned 17 Nov 2026, not built)
+## Scope A3′ as built (18 Nov 2026) — the agent with tools, LIVE
+
+**Live since 18 Nov 2026 14:31 UTC.** Parent `XlYzvScd6xm3xlBI` → `Dads Clinic-WhatsApp Agent Conversation`
+(`7f9IjWJ6bgO6zMu0`) → `Dads Clinic-Agent Tools` (`VGArt722D0swZXh0`) → the booking engine `Dads Clinic-Booking Tools`
+(`IE2DmTy16BoXemgy`, unchanged). Rollback: the parent's node *Call 'Dads Clinic-WhatsApp AI Conversation'* back to
+`0qKnkvhnaVmohne7` (A2, still published), publish the parent (`scripts/agent/release.json`). Design and Orwa's
+decisions: second brain, `context/orwatech/dad-clinic.md` § Scope A3′; thread `dad-clinic-bot.matter.md`.
+
+- **Sources** (`scripts/agent/`, generated output in `context/agent/` — edit the sources, never the output):
+  `step.js` — the tool logic, one pure function `step(ctx, state, R)` pasted into four Code nodes (Step 1–4) of the
+  tools workflow, at most three engine calls per tool call; `build_prompt.js` and `compose.js` — the two Code nodes of
+  the conversation; `build_agent.py` — the generator (`engine-staging`, `tools`, `conversation`, `--staging`); the
+  conversation is derived by text surgery from the generated A2 source, so debounce, logging, sending and routing are
+  the same nodes. `test_step.cjs` runs the tool logic against a fake calendar (`node test_step.cjs`).
+- **Guards**: nothing changes in Cal.com except through `commit` (pending action in `meta:agent`, younger than 30 min,
+  and a `confirm:yes` tap or a typed explicit yes in the last message). A `confirm:yes` / `confirm:no` tap never
+  reaches the model: `Build Prompt` sets `direct`, `Is Confirm Tap?` routes to `Direct Tool` (commit / discard).
+  `phone`, `user_text`, `button` are mapped from `Claim & Assemble` on every tool node. `Compose` drops any reply
+  that contains tool markup and falls back to the bookings link.
+- **Staging**: `Dads Clinic-WhatsApp Agent Conversation STAGING (silent)` (`8W7GYys0FPEaXBzu`, webhook-triggered, no
+  sends), `Dads Clinic-Agent Tools STAGING` (`KtgpGseqjHK8fuVy`), `Dads Clinic-Booking Engine STAGING (no Cal.com
+  writes)` (`Brl2h2GBSwNVe66V`: bookings live in a `meta:replay_bookings` entry of the test number's row; slots are
+  read live). `python3 scripts/agent/chat.py <made-up number> '<text>' [--button <id>]` runs one turn and prints the
+  reply, buttons and tools; `replay.py` reruns the two recorded stress tests (`recorded-turns.json`).
+- **Changing it**: edit → `node test_step.cjs` → `python3 redeploy.py tools` / `conversation` (staging) → try with
+  `chat.py` → the same with `--live`. `redeploy.py` pushes only the Code nodes' `jsCode` by update operations and
+  publishes; a change to a node's inputs or wiring needs operations of its own (`add_notes_field.py` is the worked
+  example) or a new workflow plus a pointer swap.
+
+### n8n 2.48 — what changed for deploying (met 18 Nov 2026, after the upgrade from 2.15.1)
+
+- **`update_workflow` no longer takes code**: it takes `operations` (`setNodeParameter`, `updateNodeParameters`,
+  `addNode`, `removeNode`, `addConnection`, `setWorkflowSettings`, …). Whole-code deploy exists only as
+  `create_workflow_from_code` (a NEW workflow id). Operations keep credentials intact (checked on the parent).
+- **`execute_workflow`** needs `triggerNodeName`, takes `inputs: {webhookData: {...}}` (no `type` key) and returns at
+  once; poll `get_workflow_execution` (the old `get_execution` is gone). `scripts/agent/mcp.py` does both.
+- **The SDK parser mangles single quotes** in three places — all worked around in `build_agent.py`
+  (`quotes_fix`, `js_literal`): (1) `matchingColumns: ['x']` → write `["x"]`; (2) in `output: [...]` sample lines use
+  double-quoted strings and no `{}` inside strings; (3) inside `jsCode`, an array literal that starts with a
+  single-quoted string (`['slot:' + …]`) — keep a space after `[` and before `]`. The three existing `*.sdk.js`
+  sources in `context/` fail validation on 2.48 until (1) is applied to them.
+- **The Anthropic model node**: version 1.3 (2.15.1) always sent `thinking: disabled`, which `claude-sonnet-5-5`
+  rejects; version 1.6 has `thinkingMode: 'adaptive'` + `effort` and `promptCaching`. The agent uses 1.6.
+- `scripts/n8n-mcp.py` still works as a generic caller; the sequence written under § Deploying below (update by
+  code) is the 2.15 one and no longer applies.
+
+## Scope A3′ — the plan as pinned (18 Nov 2026; built, see above)
+
+**18 Nov: the plan moved back to n8n** (second brain, `context/orwatech/dad-clinic.md` § Scope A3′): the agent node on a Sonnet-class model with the booking tools attached again, guards inside the tools, explicit state in `meta:state`, switch and shift tools, relative and approximate times computed in code, a replay harness on the staging copy (first: Haiku vs Sonnet on the two stress tests), release on Orwa's word. Flowise on CT 144 only if a need shows that n8n cannot meet. The Flowise design below is kept as that later evolution.
+
+### The 17 Nov Flowise design (later evolution)
 
 Orwa's verdict after two stress tests: the A2 state machine is safe but cannot evolve — every deviation from
 its script becomes a new regex. **Frozen as of 17 Nov; do not patch it further.** The next step moves the
@@ -297,7 +347,7 @@ before `book`, no double booking, identity from `$flow.sessionId` = the phone, m
 fallover) stay in code over HTTP — `Dads Clinic-Booking Tools` behind a webhook for now, Python later; n8n
 keeps ingress (the parent posts each message or `[button:id]` tap to Flowise's prediction API and sends the
 returned payload) and the Cal.com rails; a replay harness from the recorded conversations runs before any
-publish. Order: upgrade Flowise (database backup first) → Orwa builds a skeleton flow in the UI → export →
+publish. **17 Nov evening: the Flowise on CT 126 turned out to be compromised (CVE-2025-59528) and is shut down; the harness runs on a fresh container: **CT 144, `http://172.20.0.144:3000`, not public** — n8n reaches it over the container network, Orwa over the VPN** (second brain, `incident-2026-11-ct126-flowise.matter.md`). Order as planned before that: upgrade Flowise (database backup first) → Orwa builds a skeleton flow in the UI → export →
 manage it through the REST API with a helper like `scripts/n8n-mcp.py`. Design and reasons: second brain,
 `context/orwatech/dad-clinic.md` § Scope A3; thread `dad-clinic-bot.matter.md`.
 
