@@ -230,8 +230,11 @@ const WHATSAPP_PHONE = '962782760965';
               code = data.code;
               expiresAt = Date.now() + CODE_LIFETIME;
 
-              // Set WhatsApp link with pre-filled code
-              var waUrl = 'https://wa.me/' + whatsappPhone + '?text=' + encodeURIComponent(code);
+              // Set WhatsApp link with the pre-filled message: the code, and a line telling the patient to press send.
+              // The backend (n8n, node "Check If Verification Code") accepts the bare code or this shape only:
+              // the words «رمز التحقق» plus exactly one code. Change the wording there first, never here first.
+              var waText = 'رمز التحقق: ' + code + '\n' + 'اضغط «إرسال» ليتم التحقق من رقمك';
+              var waUrl = 'https://wa.me/' + whatsappPhone + '?text=' + encodeURIComponent(waText);
               whatsappLinkEl.href = waUrl;
 
               // Generate QR code (desktop only)
