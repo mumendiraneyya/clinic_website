@@ -30,8 +30,10 @@ const metadata = {
 // API endpoint for bookings
 const BOOKINGS_ENDPOINT = 'https://n8n.orwa.tech/webhook/4900724b-a648-42f5-91da-7711f0006da1';
 
-// Meeting duration in milliseconds (20 minutes) - used to include ongoing meetings
-const MEETING_DURATION_MS = 20 * 60 * 1000;
+// How long after its start a meeting is still listed, so a patient who arrives late or drops out of the
+// call can get back in. It was the slot's own 20 minutes until 3 Dec 2026, when the first remote patient
+// left the call by mistake and could not return. Joining early is unchanged (the timing constants below).
+const MEETING_DURATION_MS = 90 * 60 * 1000;
 
 // Timing constants (in seconds)
 const BUTTON_ENABLE_TIME = 5 * 60;    // Button enabled 5 minutes before
