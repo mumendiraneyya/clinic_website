@@ -126,6 +126,12 @@ const processedCategories = await Promise.all(
                                 decoding="async"
                               />
                             )}
+                            {post.gallery?.length ? (
+                              <span class="absolute top-2 start-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">
+                                <Icon name="tabler:photo" class="w-3.5 h-3.5" />
+                                نشرة مصورة
+                              </span>
+                            ) : null}
                             {post._videoId && (
                               <div class="absolute inset-0 flex items-center justify-center">
                                 <div class="w-12 h-12 bg-red-600 rounded-full flex items-center justify-center shadow-lg group-hover/card:bg-red-700 transition-colors">
@@ -159,6 +165,12 @@ const processedCategories = await Promise.all(
                                 decoding="async"
                               />
                             )}
+                            {post.gallery?.length ? (
+                              <span class="absolute top-2 start-2 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">
+                                <Icon name="tabler:photo" class="w-3.5 h-3.5" />
+                                نشرة مصورة
+                              </span>
+                            ) : null}
                             {post._videoId && (
                               <div class="absolute inset-0 flex items-center justify-center">
                                 <div class="w-12 h-12 bg-red-600 rounded-full flex items-center justify-center shadow-lg">

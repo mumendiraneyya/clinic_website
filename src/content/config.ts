@@ -64,6 +64,13 @@ const postCollection = defineCollection({
     /** YouTube video URL for video posts */
     videoUrl: z.string().url().optional(),
 
+    /** Illustrated leaflet (نشرة مصورة): its cards in order, shown as a swipeable strip
+     *  in place of the video. `image` stays the cover used by the listings. */
+    gallery: z.array(z.string()).optional(),
+
+    /** Slug of a post on the same topic (a leaflet ↔ its video), linked under the text. */
+    related: z.string().optional(),
+
     category: z.string().optional(),
     tags: z.array(z.string()).optional(),
     author: z.string().optional(),

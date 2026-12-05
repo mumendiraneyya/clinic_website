@@ -52,6 +52,8 @@ const getNormalizedPost = async (post: CollectionEntry<'post'>): Promise<Post> =
     image,
     imageCaption,
     videoUrl,
+    gallery,
+    related,
     procedure,
     tags: rawTags = [],
     category: rawCategory,
@@ -90,6 +92,8 @@ const getNormalizedPost = async (post: CollectionEntry<'post'>): Promise<Post> =
     image: image,
     imageCaption: imageCaption,
     videoUrl: videoUrl,
+    gallery: gallery,
+    related: related,
     procedure: procedure,
 
     category: category,

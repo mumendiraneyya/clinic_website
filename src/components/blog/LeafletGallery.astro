@@ -1,0 +1,134 @@
+---
+// An illustrated leaflet (نشرة مصورة): its square cards in a strip the reader swipes on a phone,
+// or steps through with the arrows on a desktop. Takes the place the video has on a video post.
+import { Icon } from 'astro-icon/components';
+import Image from '~/components/common/Image.astro';
+import { findImage } from '~/utils/images';
+
+export interface Props {
+  cards: string[];
+  title: string;
+}
+
+const { cards, title } = Astro.props;
+const images = await Promise.all(cards.map((c) => findImage(c)));
+---
+
+<div class="leaflet relative" data-leaflet>
+  <ul
+    class="leaflet-strip flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3 px-[7.5%] sm:px-[15%] md:px-[20%]"
+    tabindex="0"
+    aria-label={title}
+  >
+    {
+      images.map((src, i) => (
+        <li class="snap-center shrink-0 basis-[85%] sm:basis-[70%] md:basis-[60%]" data-card>
+          {src && (
+            <Image
+              src={src}
+              class="w-full h-auto rounded-md shadow-lg bg-gray-400 dark:bg-slate-700"
+              widths={[400, 600, 900]}
+              sizes="(max-width: 640px) 85vw, 540px"
+              width={900}
+              alt={`${title} — ${i + 1} / ${images.length}`}
+              loading={i === 0 ? 'eager' : 'lazy'}
+              decoding="async"
+            />
+          )}
+        </li>
+      ))
+    }
+  </ul>
+
+  <div class="flex items-center justify-center gap-4 mt-2 text-muted dark:text-slate-400">
+    <button
+      type="button"
+      class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800 disabled:opacity-30"
+      data-prev
+      aria-label="البطاقة السابقة"
+    >
+      <Icon name="tabler:chevron-right" class="w-6 h-6" />
+    </button>
+    <span class="text-sm tabular-nums" data-counter>1 من {images.length}</span>
+    <button
+      type="button"
+      class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800 disabled:opacity-30"
+      data-next
+      aria-label="البطاقة التالية"
+    >
+      <Icon name="tabler:chevron-left" class="w-6 h-6" />
+    </button>
+  </div>
+</div>
+
+<style>
+  .leaflet-strip {
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .leaflet-strip::-webkit-scrollbar {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .leaflet-strip {
+      scroll-behavior: auto;
+    }
+  }
+</style>
+
+<script>
+  function initLeaflets() {
+    document.querySelectorAll<HTMLElement>('[data-leaflet]').forEach((root) => {
+      if (root.dataset.ready) return;
+      root.dataset.ready = '1';
+      const strip = root.querySelector<HTMLElement>('.leaflet-strip')!;
+      const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-card]'));
+      const counter = root.querySelector<HTMLElement>('[data-counter]')!;
+      const prev = root.querySelector<HTMLButtonElement>('[data-prev]')!;
+      const next = root.querySelector<HTMLButtonElement>('[data-next]')!;
+      let current = 0;
+
+      const show = (i: number) => {
+        current = i;
+        counter.textContent = `${i + 1} من ${cards.length}`;
+        prev.disabled = i === 0;
+        next.disabled = i === cards.length - 1;
+      };
+      const go = (i: number) => {
+        const target = cards[Math.max(0, Math.min(cards.length - 1, i))];
+        // scrollIntoView handles the right-to-left page without sign arithmetic on scrollLeft
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      };
+
+      // The current card is the one nearest the middle of the strip, however the reader got there
+      // (swipe, arrows, keys); the strip's side padding lets the first and last cards reach the middle
+      const nearest = () => {
+        const box = strip.getBoundingClientRect();
+        const mid = box.left + box.width / 2;
+        let best = 0;
+        let bestDist = Infinity;
+        cards.forEach((c, i) => {
+          const r = c.getBoundingClientRect();
+          const d = Math.abs(r.left + r.width / 2 - mid);
+          if (d < bestDist) { bestDist = d; best = i; }
+        });
+        return best;
+      };
+      let frame = 0;
+      strip.addEventListener('scroll', () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => show(nearest()));
+      }, { passive: true });
+
+      prev.addEventListener('click', () => go(current - 1));
+      next.addEventListener('click', () => go(current + 1));
+      strip.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(current + 1); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(current - 1); }
+      });
+      show(0);
+    });
+  }
+  initLeaflets();
+  document.addEventListener('astro:page-load', initLeaflets);
+</script>

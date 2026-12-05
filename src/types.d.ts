@@ -28,6 +28,12 @@ export interface Post {
   /** YouTube video URL for video posts */
   videoUrl?: string;
 
+  /** Cards of an illustrated leaflet (نشرة مصورة), in order */
+  gallery?: string[];
+
+  /** Slug of a related post on the same topic */
+  related?: string;
+
   /** Optional MedicalProcedure schema fields. Present on procedure pages
    *  (e.g. hemorrhoid treatment, hernia repair); absent on general topic
    *  or interview posts. */
