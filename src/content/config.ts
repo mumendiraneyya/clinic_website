@@ -68,8 +68,13 @@ const postCollection = defineCollection({
      *  in place of the video. `image` stays the cover used by the listings. */
     gallery: z.array(z.string()).optional(),
 
-    /** Slug of a post on the same topic (a leaflet ↔ its video), linked under the text. */
-    related: z.string().optional(),
+    /** Slug(s) of posts on the same topic (a leaflet ↔ its videos), linked under the text. */
+    related: z.union([z.string(), z.array(z.string())]).optional(),
+
+    /** Dr Mumen's classification: the sub-group inside the category, and the position in his index
+     *  (his numbering conveys the order; the numbers themselves are never shown). */
+    subcategory: z.string().optional(),
+    order: z.number().optional(),
 
     category: z.string().optional(),
     tags: z.array(z.string()).optional(),

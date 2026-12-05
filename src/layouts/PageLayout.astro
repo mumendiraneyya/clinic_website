@@ -5,7 +5,7 @@ import Footer from '~/components/widgets/Footer.astro';
 import Announcement from '~/components/widgets/Announcement.astro';
 
 import { headerData, footerData, blogCategoryOrder, procedureCategoryOrder } from '~/navigation';
-import { fetchPosts } from '~/utils/blog';
+import { fetchPosts, byOrder } from '~/utils/blog';
 import { getPermalink } from '~/utils/permalinks';
 import { getCollection } from 'astro:content';
 import type { MetaData } from '~/types';
@@ -47,7 +47,7 @@ const blogLinks = [
       return {
         text: categoryData.title,
         href: getPermalink(categoryData.slug, 'category'),
-        links: categoryData.posts.map((post) => ({
+        links: [...categoryData.posts].sort(byOrder).map((post) => ({
           text: post.title,
           href: `/${post.permalink}`,
         })),

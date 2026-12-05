@@ -3,12 +3,20 @@ export interface Props {
   videoId: string;
   title?: string;
   class?: string;
+  /** A YouTube Short is filmed upright: a 9:16 frame, narrower, centred */
+  vertical?: boolean;
 }
 
-const { videoId, title = '', class: className = '' } = Astro.props;
+const { videoId, title = '', class: className = '', vertical = false } = Astro.props;
 ---
 
-<div class:list={['relative w-full aspect-video rounded-md overflow-hidden shadow-lg bg-gray-400 dark:bg-slate-700', className]}>
+<div
+  class:list={[
+    'relative rounded-md overflow-hidden shadow-lg bg-gray-400 dark:bg-slate-700',
+    vertical ? 'aspect-[9/16] w-full max-w-[360px] mx-auto' : 'w-full aspect-video',
+    className,
+  ]}
+>
   <iframe
     src={`https://www.youtube.com/embed/${videoId}?enablejsapi=1`}
     title={title}

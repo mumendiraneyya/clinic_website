@@ -54,6 +54,8 @@ const getNormalizedPost = async (post: CollectionEntry<'post'>): Promise<Post> =
     videoUrl,
     gallery,
     related,
+    subcategory,
+    order,
     procedure,
     tags: rawTags = [],
     category: rawCategory,
@@ -94,6 +96,8 @@ const getNormalizedPost = async (post: CollectionEntry<'post'>): Promise<Post> =
     videoUrl: videoUrl,
     gallery: gallery,
     related: related,
+    subcategory: subcategory,
+    order: order,
     procedure: procedure,
 
     category: category,
@@ -126,6 +130,11 @@ const load = async function (): Promise<Array<Post>> {
 };
 
 let _posts: Array<Post>;
+
+/** Dr Mumen's order (the `order` field, his index position); unordered posts after, newest first */
+export const byOrder = (a: Post, b: Post) =>
+  (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER) ||
+  b.publishDate.valueOf() - a.publishDate.valueOf();
 
 /** */
 export const isBlogEnabled = APP_BLOG.isEnabled;
@@ -230,10 +239,11 @@ export const getStaticPathsBlogCategory = async ({ paginate }: { paginate: Pagin
 
   return Array.from(Object.keys(categories)).flatMap((categorySlug) =>
     paginate(
-      posts.filter((post) => post.category?.slug && categorySlug === post.category?.slug),
+      posts.filter((post) => post.category?.slug && categorySlug === post.category?.slug).sort(byOrder),
       {
         params: { category: categorySlug, blog: CATEGORY_BASE || undefined },
-        pageSize: blogPostsPerPage,
+        // one page per category, so the sub-groups read whole and in his order
+        pageSize: Math.max(posts.length, 1),
         props: { category: categories[categorySlug] },
       }
     )
@@ -282,6 +292,7 @@ export async function getPostsGroupedByCategory(): Promise<
       grouped.get(slug)!.posts.push(post);
     }
   }
+  for (const group of grouped.values()) group.posts.sort(byOrder);
 
   return grouped;
 }

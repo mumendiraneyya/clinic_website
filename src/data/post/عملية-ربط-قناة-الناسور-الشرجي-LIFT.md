@@ -5,6 +5,10 @@ title: عملية ربط قناة الناسور الشرجي LIFT
 excerpt: عملية ربط قناة الناسور الشرجي بتقنية LIFT.
 videoUrl: https://youtu.be/_eU86Z2WWyQ
 category: القناة الشرجية
+subcategory: النَّاسور الشَرْجِيّ
+order: 410
+related:
+  - عملية-ربط-قناة-الناسور-الشرجي-بين-المصرتين-نشرة-مصورة
 tags:
   - فيديو
 procedure:

@@ -31,8 +31,12 @@ export interface Post {
   /** Cards of an illustrated leaflet (نشرة مصورة), in order */
   gallery?: string[];
 
-  /** Slug of a related post on the same topic */
-  related?: string;
+  /** Slug(s) of related posts on the same topic */
+  related?: string | string[];
+
+  /** Sub-group inside the category, and the position in Dr Mumen's index */
+  subcategory?: string;
+  order?: number;
 
   /** Optional MedicalProcedure schema fields. Present on procedure pages
    *  (e.g. hemorrhoid treatment, hernia repair); absent on general topic

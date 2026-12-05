@@ -23,6 +23,14 @@ const { page, category } = Astro.props as Props;
 
 const currentPage = page.currentPage ?? 1;
 
+// Consecutive posts sharing a sub-group are shown under its heading (posts arrive in Dr Mumen's order)
+const sections: { title?: string; posts: typeof page.data }[] = [];
+for (const post of page.data) {
+  const last = sections[sections.length - 1];
+  if (last && last.title === post.subcategory) last.posts.push(post);
+  else sections.push({ title: post.subcategory, posts: [post] });
+}
+
 const metadata = {
   title: `التصنيف '${category.title}' ${currentPage > 1 ? ` — الصفحة ${currentPage}` : ''}`,
   robots: {
@@ -35,7 +43,18 @@ const metadata = {
 <Layout metadata={metadata}>
   <section class="px-4 md:px-6 py-12 sm:py-16 lg:py-20 mx-auto max-w-4xl">
     <Headline>{category.title}</Headline>
-    <BlogList posts={page.data} />
+    {
+      sections.map((section) => (
+        <>
+          {section.title && (
+            <h2 class="text-2xl font-bold font-heading mt-10 mb-2 pb-2 border-b border-gray-200 dark:border-slate-700">
+              {section.title}
+            </h2>
+          )}
+          <BlogList posts={section.posts} />
+        </>
+      ))
+    }
     <Pagination prevUrl={page.url.prev} nextUrl={page.url.next} />
     <div class="pt-8 md:pt-4 flex flex-wrap gap-4">
       <Button variant="tertiary" class="px-3 md:px-3" href={getBlogPermalink()}>

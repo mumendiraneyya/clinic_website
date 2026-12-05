@@ -1,11 +1,18 @@
 import { getPermalink, getAsset } from './utils/permalinks';
 
-/** Blog category order - single source of truth for category ordering across the site */
+/** Blog category order - single source of truth for category ordering across the site.
+ *  Dr Mumen's groups, in the order of his index (منشورات الموقع حسب الفئة); empty groups are left out
+ *  until they have posts. */
 export const blogCategoryOrder = [
-  'مقاطع تعريفية ومقابلات عامة',
-  'جراحة عامة',
+  'التعريف والأحاديث العامة',
+  'الجراحة العامة',
+  'المريء',
+  'الزائدة الدودية',
   'القناة الشرجية',
-  'فتوق جدار البطن',
+  'المرارة والقنوات الصفراويّة',
+  'جدار البطن والفتوق',
+  'الثدي',
+  'موضوعات جراحية متنوّعة',
 ];
 
 /** Procedure category order + display titles — drives the "ماذا نعالج" menu and
