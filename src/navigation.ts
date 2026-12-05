@@ -15,6 +15,19 @@ export const blogCategoryOrder = [
   'موضوعات جراحية متنوّعة',
 ];
 
+/** The English name Dr Mumen gives each group in his index (used by /llms.txt) */
+export const blogCategoryEnglish: Record<string, string> = {
+  'التعريف والأحاديث العامة': 'General',
+  'الجراحة العامة': 'General Surgery',
+  'المريء': 'Esophagus',
+  'الزائدة الدودية': 'Vermiform Appendix',
+  'القناة الشرجية': 'Anal Canal',
+  'المرارة والقنوات الصفراويّة': 'Gall Bladder & Bile Ducts',
+  'جدار البطن والفتوق': 'Abdominal Wall & Hernias',
+  'الثدي': 'Breast',
+  'موضوعات جراحية متنوّعة': 'Miscellaneous Surgical Topics',
+};
+
 /** Procedure category order + display titles — drives the "ماذا نعالج" menu and
  *  grouping. `key` matches the `category` field in each procedure's frontmatter. */
 export const procedureCategoryOrder = [
