@@ -50,7 +50,7 @@ const enabledLinks = links.filter((link) => !link.hidden).map((link) => ({
 <header
   class:list={[
     { sticky: isSticky, relative: !isSticky, dark: isDark },
-    'top-0 z-40 flex-none mx-auto w-full border-b border-gray-50/0 transition-[opacity] ease-in-out',
+    'top-0 z-50 flex-none mx-auto w-full border-b border-gray-50/0 transition-[opacity] ease-in-out',
   ]}
   {...isSticky ? { 'data-aw-sticky-header': true } : {}}
   {...id ? { id } : {}}
@@ -269,3 +269,25 @@ const enabledLinks = links.filter((link) => !link.hidden).map((link) => ({
     font-weight: 500;
   }
 </style>
+
+<script>
+  // A group's list of posts can be longer than the screen (الثدي has 13): cap each third-level menu at the space left
+  // below it and let it scroll, so its last items stay reachable. Measured when it opens (hover or keyboard focus).
+  function fitNestedMenus() {
+    document.querySelectorAll<HTMLElement>('#header .nested-dropdown').forEach((li) => {
+      if (li.dataset.fit) return;
+      li.dataset.fit = '1';
+      const menu = li.querySelector<HTMLElement>('.nested-menu');
+      if (!menu) return;
+      const fit = () => {
+        const top = li.getBoundingClientRect().top;
+        menu.style.maxHeight = `${Math.max(160, window.innerHeight - top - 12)}px`;
+        menu.style.overflowY = 'auto';
+      };
+      li.addEventListener('mouseenter', fit);
+      li.addEventListener('focusin', fit);
+    });
+  }
+  fitNestedMenus();
+  document.addEventListener('astro:page-load', fitNestedMenus);
+</script>
